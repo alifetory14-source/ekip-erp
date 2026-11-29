@@ -478,6 +478,7 @@ details summary{font-weight:600}
 .gd2 a.btn,.gd2 .gnode{text-decoration:none}
 .lt .gd2 .gsteps li.me{border-color:var(--line);box-shadow:none}.lt .gd2 .gdot{background:#eef2f5;color:#5b6b79}.lt .gd2 li.ok .gdot{background:#0a8f45;color:#fff}
 .hero.nart{grid-template-columns:auto minmax(0,1fr)}
+@media(max-width:600px){.gate .gpromo .brand div{display:block}.gate .gpromo{padding:22px}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -3514,7 +3515,6 @@ async function exec(fn, args) {
 function showGate(kind, msg, extra) {
   const g = $('#gate'); g.hidden = false; $('.app').hidden = true; closeOv();
   if (kind === 'login') g.innerHTML = `<div class="gpromo"><div class="brand" style="border:0;padding:0">${$('.brand .logo').outerHTML}<div><b>أكيب للإنشاءات <em class="ek">EKIP</em></b><small>منظومة موحدة للمشتريات والمخازن والعقود والمالية</small></div></div>
-    <h1>كل مشروع، كل رقم، في مكان واحد.</h1><p>من طلب الشراء إلى القيد المحاسبي والقوائم المالية، مترابط ومراجع ومعتمد حسب الصلاحيات.</p>
     <ul><li><i>1</i><span>دورة مترابطة: طلب ← أمر ← استلام ← فاتورة ← سداد، والقيود تُرحّل آليًا.</span></li><li><i>2</i><span>فحوصات على السيرفر تمنع تجاوز الميزانية والرصيد والصلاحيات.</span></li><li><i>3</i><span>سجل تدقيق كامل: من أنشأ، ومن اعتمد، ومن راجع.</span></li></ul>
     <svg class="gart" viewBox="0 0 600 360" aria-hidden="true"><g fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="2"><ellipse cx="300" cy="230" rx="260" ry="95"/><ellipse cx="300" cy="230" rx="200" ry="68"/><path d="M40 230v40c0 52 116 90 260 90s260-38 260-90v-40"/><path d="M90 300v-80M180 335v-95M300 345v-100M420 335v-95M510 300v-80"/><path d="M60 230V60M540 230V60"/></g><ellipse cx="300" cy="230" rx="140" ry="44" fill="#1d6b4a" fill-opacity=".55"/><g fill="#f07a2a"><rect x="48" y="44" width="24" height="10" rx="3"/><rect x="528" y="44" width="24" height="10" rx="3"/></g></svg></div>
     <div class="gside"><form class="gbox glass" id="loginF" novalidate>
