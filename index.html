@@ -2927,9 +2927,11 @@ const HELP = {
 };
 const TTS = (() => {
   const ok = 'speechSynthesis' in window; let voice = null;
-  const pick = () => { const vs = ok ? speechSynthesis.getVoices() : []; voice = vs.find(v => /^ar/i.test(v.lang)) || null; };
+  // نختار أطبع صوت عربي موجود في الجهاز: الأصوات الطبيعية (Natural/Online/Neural) ثم المحسّنة (Enhanced/Premium) ثم أصوات Google
+  const score = v => { const n = v.name || ''; let k = 0; if (/natural|online|neural/i.test(n)) k += 50; if (/enhanced|premium|siri/i.test(n)) k += 40; if (/google/i.test(n)) k += 25; if (/hamed|zariyah|majed|maged|tarik|laila|shakir|salma/i.test(n)) k += 10; if (/^ar[-_]SA/i.test(v.lang)) k += 5; if (!v.localService) k += 3; return k; };
+  const pick = () => { const vs = (ok ? speechSynthesis.getVoices() : []).filter(v => /^ar/i.test(v.lang)).sort((a, b) => score(b) - score(a)); voice = vs[0] || null; };
   if (ok) { pick(); speechSynthesis.onvoiceschanged = pick; }
-  return { ok, say(t) { if (!ok) return false; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = lang === 'en' ? 'en-US' : (voice ? voice.lang : 'ar-SA'); if (voice && lang !== 'en') u.voice = voice; u.rate = .95; speechSynthesis.speak(u); return true; } catch (x) { return false; } }, stop() { try { ok && speechSynthesis.cancel(); } catch (x) {} } };
+  return { ok, say(t) { if (!ok) return false; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = lang === 'en' ? 'en-US' : (voice ? voice.lang : 'ar-SA'); if (voice && lang !== 'en') u.voice = voice; u.rate = .92; u.pitch = 1; speechSynthesis.speak(u); return true; } catch (x) { return false; } }, stop() { try { ok && speechSynthesis.cancel(); } catch (x) {} } };
 })();
 const hlp = document.createElement('div'); hlp.id = 'hlp'; hlp.setAttribute('role', 'dialog'); hlp.setAttribute('aria-modal', 'true'); document.body.appendChild(hlp);
 const closeHlp = () => { hlp.classList.remove('on'); TTS.stop(); };
