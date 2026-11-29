@@ -498,6 +498,14 @@ details summary{font-weight:600}
 #hlp h3{margin:0 0 6px;font-size:19px}#hlp p{margin:0 0 10px;line-height:1.75}#hlp ul{margin:0 0 12px;padding-inline-start:20px;line-height:1.8}
 #hlp .hk{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
 #hlp .wv{font-size:28px;line-height:1}
+
+#fbk{position:fixed;bottom:18px;inset-inline-end:18px;z-index:80;display:none;align-items:center;gap:8px;padding:12px 16px;border-radius:999px;border:0;background:#0a8f45;color:#fff;font:inherit;font-weight:700;font-size:14px;cursor:pointer;box-shadow:0 12px 28px -10px rgb(10 143 69/.7)}
+#fbk.on{display:inline-flex}#fbk:focus-visible{outline:3px solid #9be3b8;outline-offset:2px}
+#fbk svg{flex:none}
+#hlp textarea{width:100%;min-height:120px;border:1px solid var(--line2,#cfd8e0);border-radius:12px;padding:10px 12px;font:inherit;background:var(--bg2,#fff);color:inherit;resize:vertical}
+.fbl{display:grid;gap:8px}.fbl .it{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--glass2)}
+.fbl .it.new{border-color:#0a8f45;box-shadow:0 0 0 1px #0a8f45 inset}.fbl .it p{margin:4px 0 8px;white-space:pre-wrap}.fbl .it small{color:var(--mute)}
+@media(max-width:600px){#fbk span{display:none}#fbk{padding:14px}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
@@ -2874,23 +2882,23 @@ function guidePanel() {
 
 // ===== الترحيب والمساعدة: يرحب بالمستخدم باسمه بالصوت، وزر «مساعدة» يشرح كل شاشة =====
 const HELP = {
-  dash: ['لوحة التحكم', 'هنا تشوف حالة المشروع كاملة في نظرة وحدة.', ['الدائرة تقولك قداش استهلكنا من الميزانية.', 'المربعات تحتها: الملتزم بيه، والمستلم، ورصيد المصرف، والمستحق للموردين.', 'كارت «تجهيز المنظومة» يقولك شن الخطوة الجاية.']],
-  inbox: ['بانتظار اعتمادي', 'المستندات اللي تستنى موافقتك انت بالذات.', ['افتح أي مستند وراجعه، ومن بعدها اضغط «اعتماد» ولا «رفض» واكتب السبب.', 'ما تقدرش تعتمد مستند انت اللي درته.']],
-  pr: ['طلبات الشراء', 'أول خطوة في أي شراء: مهندس الموقع يطلب المواد اللي يحتاجها.', ['اضغط «+ طلب شراء جديد»، واختار الصنف والكمية، والبند والنشاط يتعبوا وحدهم.', 'بعد الحفظ يمشي لمدير المشروع يعتمده.', 'المنظومة ما تقبلش طلب يتجاوز الميزانية.']],
-  po: ['أوامر الشراء', 'مسؤول المشتريات يحوّل الطلب المعتمد لأمر شراء لمورد بالسعر.', ['اختار طلب شراء معتمد، والمورد، والسعر.', 'لو السعر أعلى من المرجعي يطلعلك تنبيه.']],
-  grn: ['الاستلام', 'أمين المخزن يسجل المواد اللي وصلت فعلًا من المورد.', ['اختار أمر الشراء، واكتب الكمية اللي وصلت ورقم إذن تسليم المورد.', 'بعد الاعتماد يزيد المخزون وحده.']],
-  iss: ['الصرف للموقع', 'إخراج مواد من المخزن للشغل في الموقع.', ['اختار الصنف والكمية والبند اللي يتحمل التكلفة.', 'ما يقبلش صرف أكثر من الموجود.']],
-  ob: ['الأرصدة الافتتاحية', 'الكميات اللي كانت في المخازن قبل ما نبدوا المنظومة.', []],
-  stock: ['المخزون والكميات', 'كل صنف: قداش عندنا، ووين، وبكم.', ['تقدر تنسخ الجدول وتلصقه في Excel.']],
-  ctr: ['العقود', 'عقود مقاولي الباطن وعقد المالك.', []], cl: ['المستخلصات', 'مستخلصات المقاولين والمستخلصات للمالك.', []],
-  rec: ['التحصيلات من المالك', 'الفلوس اللي وصلتنا من المالك على المستخلصات.', []], co: ['أوامر التغيير', 'أي تعديل على العقد في القيمة ولا المدة.', []],
-  inv: ['فواتير الموردين', 'المحاسب يسجل فاتورة المورد على كمية مستلمة فعلًا.', ['المنظومة تطابق الفاتورة مع أمر الشراء والاستلام (مطابقة ثلاثية).', 'ما تقبلش رقم فاتورة مكرر لنفس المورد.']],
-  pay: ['المدفوعات', 'دفع فواتير الموردين المعتمدة من المصرف ولا الخزينة.', ['اكتب رقم الصك ولا الحوالة، وما يتكررش.']],
-  exp: ['المصروفات المباشرة', 'مصاريف بدون أمر شراء: إيجار، خدمات، مصاريف موقع.', []], hx: ['المصروفات السابقة', 'المصاريف اللي صارت قبل المنظومة، مسجلة للتاريخ.', []],
-  mj: ['القيود اليومية', 'قيود محاسبية يدوية، والمدين لازم يساوي الدائن.', []], acct: ['الحسابات والقوائم المالية', 'ميزان المراجعة، والمركز المالي، وكشف أي حساب.', ['كل القيود تترحّل وحدها من المستندات المعتمدة.']],
-  codes: ['الأكواد والميزانيات', 'الـ WBS والأنشطة والأصناف والموردين وبنود الميزانية.', ['البند الافتراضي للأصناف يخلي طلب الشراء يتعبى وحده.']],
-  audit: ['سجل التدقيق', 'كل حركة في المنظومة: مين دارها، وامتى.', []], checks: ['المطابقة والاختبارات', 'فحوصات أوتوماتيكية تتأكد إن الأرقام كلها مضبوطة.', []],
-  users: ['المستخدمون', 'إضافة الموظفين وأدوارهم وكلمات السر.', ['كل موظف يشوف الشاشات اللي تخص شغله بس.']], look: ['الإعدادات', 'تغيير خلفيات الشاشات وفيديو لوحة التحكم.', []]
+  dash: ['لوحة التحكم', 'تعرض هذه الشاشة حالة المشروع كاملة في نظرة واحدة.', ['تبيّن الدائرة نسبة ما استُهلك من الميزانية.', 'وتعرض المربعات أسفلها المبالغ الملتزم بها، والمستلمة، ورصيد المصرف، والمستحق للموردين.', 'وتوضح بطاقة «تجهيز المنظومة» الخطوة التالية المطلوبة.']],
+  inbox: ['بانتظار اعتمادي', 'تضم هذه الشاشة المستندات التي تنتظر موافقتك أنت.', ['افتح المستند وراجعه، ثم اضغط «اعتماد» أو «رفض» مع ذكر السبب.', 'لا يمكنك اعتماد مستند أنشأته بنفسك.']],
+  pr: ['طلبات الشراء', 'طلب الشراء هو الخطوة الأولى في أي عملية شراء، ويُنشئه مهندس الموقع لطلب المواد التي يحتاجها.', ['اضغط «طلب شراء جديد»، واختر الصنف والكمية، وسيُملأ البند والنشاط تلقائيًا.', 'بعد الحفظ يُحال الطلب إلى مدير المشروع لاعتماده.', 'لا تقبل المنظومة طلبًا يتجاوز الميزانية.']],
+  po: ['أوامر الشراء', 'يحوّل مسؤول المشتريات طلب الشراء المعتمد إلى أمر شراء لمورد محدد بسعر محدد.', ['اختر طلب شراء معتمدًا، ثم المورد والسعر.', 'إذا كان السعر أعلى من السعر المرجعي يظهر تنبيه.']],
+  grn: ['الاستلام', 'يسجل أمين المخزن في هذه الشاشة المواد التي وصلت فعلًا من المورد.', ['اختر أمر الشراء، وأدخل الكمية المستلمة ورقم إذن تسليم المورد.', 'بعد الاعتماد يزيد المخزون تلقائيًا.']],
+  iss: ['الصرف للموقع', 'تُستخدم هذه الشاشة لصرف المواد من المخزن إلى العمل في الموقع.', ['اختر الصنف والكمية والبند الذي يتحمل التكلفة.', 'لا تقبل المنظومة صرف كمية أكبر من الرصيد المتاح.']],
+  ob: ['الأرصدة الافتتاحية', 'الكميات التي كانت في المخازن قبل بدء العمل بالمنظومة.', []],
+  stock: ['المخزون والكميات', 'تعرض رصيد كل صنف وموقعه وقيمته.', ['يمكنك نسخ الجدول ولصقه في برنامج إكسل.']],
+  ctr: ['العقود', 'عقود مقاولي الباطن وعقد المالك.', []], cl: ['المستخلصات', 'مستخلصات مقاولي الباطن والمستخلصات المقدمة للمالك.', []],
+  rec: ['التحصيلات من المالك', 'المبالغ المحصلة من المالك مقابل المستخلصات.', []], co: ['أوامر التغيير', 'أي تعديل على قيمة العقد أو مدته.', []],
+  inv: ['فواتير الموردين', 'يسجل المحاسب فاتورة المورد على كمية مستلمة فعلًا.', ['تطابق المنظومة الفاتورة مع أمر الشراء ومحضر الاستلام، وهي ما يسمى المطابقة الثلاثية.', 'لا تقبل المنظومة رقم فاتورة مكررًا للمورد نفسه.']],
+  pay: ['المدفوعات', 'سداد فواتير الموردين المعتمدة من المصرف أو الخزينة.', ['أدخل رقم الصك أو الحوالة، ولا يجوز تكراره.']],
+  exp: ['المصروفات المباشرة', 'مصروفات لا تحتاج أمر شراء، مثل الإيجارات والخدمات ومصاريف الموقع.', []], hx: ['المصروفات السابقة', 'المصروفات التي تمت قبل العمل بالمنظومة، مسجلة للتوثيق.', []],
+  mj: ['القيود اليومية', 'قيود محاسبية يدوية، ويجب أن يتساوى فيها المدين والدائن.', []], acct: ['الحسابات والقوائم المالية', 'ميزان المراجعة، وقائمة المركز المالي، وكشف حساب لأي حساب.', ['تُرحَّل القيود تلقائيًا من المستندات المعتمدة.']],
+  codes: ['الأكواد والميزانيات', 'هيكل تجزئة العمل والأنشطة والأصناف والموردون وبنود الميزانية.', ['تحديد البند الافتراضي لكل صنف يجعل طلب الشراء يُملأ تلقائيًا.']],
+  audit: ['سجل التدقيق', 'يسجل كل عملية في المنظومة: من نفذها، ومتى.', []], checks: ['المطابقة والاختبارات', 'فحوصات آلية تتحقق من صحة جميع الأرقام.', []],
+  users: ['المستخدمون', 'إضافة الموظفين وتحديد أدوارهم وكلمات المرور.', ['يرى كل موظف الشاشات الخاصة بعمله فقط.', 'وتظهر هنا ملاحظات المستخدمين لمراجعتها.']], look: ['الإعدادات', 'تغيير خلفيات الشاشات وفيديو لوحة التحكم.', []]
 };
 const TTS = (() => {
   const ok = 'speechSynthesis' in window; let voice = null;
@@ -2904,17 +2912,17 @@ const myName = () => (REAL && member ? member.name : ((S && S.users.find(u => u.
 function showHelp(view) {
   const h = HELP[view] || HELP.dash;
   hlp.innerHTML = `<div class="hb"><h3>${esc(h[0])}</h3><p>${esc(h[1])}</p>${h[2].length ? `<ul>${h[2].map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-  <p class="hint" style="margin:0">تقدر زادة تضغط زر <b>صوت</b> وتقول مثلًا «افتح المخزون» ولا «طلب شراء جديد».</p>
-  <div class="hk">${TTS.ok ? '<button class="btn p" type="button" data-hsay>🔊 اقرالي الشرح</button>' : ''}<button class="btn" type="button" data-hclose>تمام</button></div></div>`;
+  <p class="hint" style="margin:0">يمكنك أيضًا الضغط على زر <b>صوت</b> وقول «افتح المخزون» أو «طلب شراء جديد».</p>
+  <div class="hk">${TTS.ok ? '<button class="btn p" type="button" data-hsay>🔊 استمع إلى الشرح</button>' : ''}<button class="btn" type="button" data-hclose>تمام</button></div></div>`;
   hlp.dataset.say = h[0] + '. ' + h[1] + ' ' + h[2].join(' ');
   hlp.classList.add('on'); trNode(hlp);
 }
 function welcome() {
   const n = myName(), role = REAL && member ? RN(member.role) : '';
-  const line1 = `مرحبا بيك يا ${n}`, line2 = 'لو تبي أي مساعدة، ولا تبي تفهم أي حاجة في أي شاشة، اضغط زر «مساعدة» الأخضر اللي فوق.';
-  hlp.innerHTML = `<div class="hb"><div class="wv">👋</div><h3>${esc(line1)}</h3>${role ? `<p class="hint" style="margin:0 0 8px">دورك في المنظومة: ${esc(role)}</p>` : ''}<p>${esc(line2)}</p>
-  <div class="hk">${TTS.ok ? '<button class="btn" type="button" data-hsay>🔊 عاود</button>' : ''}<button class="btn p" type="button" data-hclose>يلا نبدوا</button></div></div>`;
-  hlp.dataset.say = line1 + '. ' + line2.replace(/[«»]/g, '');
+  const line1 = `مرحبًا بك يا ${n}`, line2 = 'إذا احتجت إلى أي مساعدة، أو أردت فهم أي شيء في أي شاشة، فاضغط زر «مساعدة» الأخضر في الأعلى.', line3 = 'وإذا كان لديك أي تعليق أو تعديل على المنظومة، فتفضل بالضغط على زر «ملاحظة» في الأسفل، وسنقوم به بعد أن يراجعه مسؤول المنظومة.';
+  hlp.innerHTML = `<div class="hb"><div class="wv">👋</div><h3>${esc(line1)}</h3>${role ? `<p class="hint" style="margin:0 0 8px">دورك في المنظومة: ${esc(role)}</p>` : ''}<p>${esc(line2)}</p><p>${esc(line3)}</p>
+  <div class="hk">${TTS.ok ? '<button class="btn" type="button" data-hsay>🔊 أعد الاستماع</button>' : ''}<button class="btn p" type="button" data-hclose>لنبدأ</button></div></div>`;
+  hlp.dataset.say = line1 + '. ' + (line2 + ' ' + line3).replace(/[«»]/g, '');
   hlp.classList.add('on'); trNode(hlp);
   TTS.say(hlp.dataset.say);
 }
@@ -2922,6 +2930,52 @@ hlp.addEventListener('click', e => { if (e.target === hlp || e.target.closest('[
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && hlp.classList.contains('on')) closeHlp(); });
 $('#help').addEventListener('click', () => showHelp((location.hash || '#dash').slice(1).split('/')[0]));
 let wantWelcome = false;
+
+// ===== ملاحظات المستخدمين: أي واحد يكتب ولا يقول تعليقه على المنظومة، ويوصل لمسؤول المنظومة يراجعه =====
+let fbCache = null, mockFb = [];
+const fbBtn = document.createElement('button'); fbBtn.id = 'fbk'; fbBtn.type = 'button'; fbBtn.title = 'عندك تعليق ولا تعديل على المنظومة؟';
+fbBtn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg><span>ملاحظة على المنظومة</span>';
+document.body.appendChild(fbBtn);
+const fbShow = v => fbBtn.classList.toggle('on', !!v);
+function showFeedback() {
+  hlp.innerHTML = `<div class="hb"><h3>هل لديك تعليق أو تعديل على المنظومة؟</h3><p>تفضل بكتابته هنا أو قوله بصوتك، وسنقوم به. ويُحال كل تعديل إلى مسؤول المنظومة لمراجعته والموافقة عليه.</p>
+  <textarea id="fbT" maxlength="2000" placeholder="مثلًا: نبي في أمر الشراء خانة لمدة التوريد…"></textarea>
+  <div class="hk"><button class="btn p" type="button" id="fbSend">إرسال</button>${VOX ? '<button class="btn" type="button" id="fbMic">🎤 قوله بصوتي</button>' : ''}<button class="btn" type="button" data-hclose>إلغاء</button></div></div>`;
+  hlp.dataset.say = ''; hlp.classList.add('on'); trNode(hlp); setTimeout(() => { const t = $('#fbT'); t && t.focus(); }, 50);
+}
+async function sendFeedback() {
+  const t = $('#fbT'); const body = (t && t.value || '').trim(); if (body.length < 2) { toast('اكتب ملاحظتك الأول.'); return; }
+  const v = (location.hash || '#dash').slice(1).split('/')[0];
+  $('#fbSend').disabled = true;
+  try {
+    if (MOCK || !sbc) mockFb.unshift({ id: Date.now(), at: new Date().toISOString(), name: myName(), role: REAL && member ? member.role : '', view: v, body, status: 'new' });
+    else { const r = await sbc.from('feedback').insert({ view: v, body }); if (r.error) throw new Error(r.error.message); }
+    closeHlp(); fbCache = null; toast('شكرًا لك، وصلت ملاحظتك إلى مسؤول المنظومة.'); TTS.say('شكرًا لك، وصلت ملاحظتك إلى مسؤول المنظومة.');
+    if (view() === 'users') render();
+  } catch (x) { $('#fbSend').disabled = false; toast('تعذر الإرسال: ' + x.message); }
+}
+async function loadFb() {
+  if (!(REAL && member && member.is_admin)) return;
+  if (MOCK || !sbc) { fbCache = mockFb; return; }
+  const r = await sbc.from('feedback').select('*').order('at', { ascending: false }).limit(200); fbCache = r.error ? [] : r.data;
+}
+function fbPanel() {
+  if (fbCache === null) { loadFb().then(() => { if (view() === 'users') render(); }); return '<div class="panel"><h3>ملاحظات المستخدمين</h3><p class="hint">جاري التحميل…</p></div>'; }
+  const vn = h => (VIEWS.find(x => x[0] === h) || [, h])[1], nw = fbCache.filter(f => f.status === 'new').length;
+  return `<div class="panel"><h3>ملاحظات المستخدمين ${nw ? `<span class="chip st-submitted">${nw} جديدة</span>` : ''}</h3>
+  ${fbCache.length ? `<div class="fbl">${fbCache.map(f => `<div class="it ${f.status}"><small>${esc(f.name || '')} · ${esc(RN(f.role || ''))} · شاشة: ${esc(vn(f.view))} · ${esc(String(f.at).slice(0, 16).replace('T', ' '))}</small><p>${esc(f.body)}</p>
+  ${f.status === 'done' ? '<span class="chip st-approved">تم</span>' : `<button class="btn s p" type="button" data-fb="${esc(f.id)}" data-fbs="done">تم التنفيذ</button>${f.status === 'new' ? ` <button class="btn s" type="button" data-fb="${esc(f.id)}" data-fbs="seen">اطلعت عليها</button>` : ' <span class="hint">اطلعت عليها</span>'}`}</div>`).join('')}</div>` : '<p class="hint" style="margin:0">ما فيش ملاحظات لين توا.</p>'}</div>`;
+}
+document.addEventListener('click', async e => {
+  if (e.target.closest('#fbk')) return showFeedback();
+  if (e.target.closest('#fbSend')) return sendFeedback();
+  if (e.target.closest('#fbMic')) { const t = $('#fbT'); t.focus(); return VOX && VOX.start(); }
+  const b = e.target.closest('[data-fb]'); if (!b) return;
+  const st = b.dataset.fbs, id = b.dataset.fb;
+  if (MOCK || !sbc) { const f = mockFb.find(x => String(x.id) === id); if (f) f.status = st; }
+  else { const r = await sbc.from('feedback').update({ status: st }).eq('id', id); if (r.error) { toast('تعذر الحفظ: ' + r.error.message); return; } }
+  fbCache = null; render();
+});
 // ===== الأوامر الصوتية: تكلم المنظومة بصوتك (يشتغل في المتصفح، مجاني) =====
 const VOX = (() => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return null;
@@ -3646,6 +3700,7 @@ const toLogin = v => { v = String(v || '').trim(); return v.includes('@') ? v.to
 const showUser = e => String(e || '').replace(UDOM, '');
 const userOk = v => { v = String(v || '').trim(); return v.includes('@') || /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,29}$/.test(v); };
 function showGate(kind, msg, extra) {
+  if (typeof fbShow === 'function') fbShow(false);
   const g = $('#gate'); g.hidden = false; $('.app').hidden = true; closeOv();
   if (kind === 'login') g.innerHTML = `<div class="gpromo"><div class="brand" style="border:0;padding:0">${$('.brand .logo').outerHTML}<div><b>أكيب للإنشاءات <em class="ek">EKIP</em></b><small>منظومة موحدة للمشتريات والمخازن والعقود والمالية</small></div></div>
     <ul><li><i>1</i><span>دورة مترابطة: طلب ← أمر ← استلام ← فاتورة ← سداد، والقيود تُرحّل آليًا.</span></li><li><i>2</i><span>فحوصات على السيرفر تمنع تجاوز الميزانية والرصيد والصلاحيات.</span></li><li><i>3</i><span>سجل تدقيق كامل: من أنشأ، ومن اعتمد، ومن راجع.</span></li></ul>
@@ -3683,6 +3738,8 @@ async function startApp() {
 function enter(j) {
   member = j.member; S = j.state; ver = j.version; me = member.app_id; usersCache = null;
   hideGate(); render(); applyLang(); loadBg(); loadIdef(); loadPrivDict();
+  fbShow(true); fbCache = null;
+  if (member && member.is_admin && !MOCK) loadFb().then(() => { const n = (fbCache || []).filter(f => f.status === 'new').length; if (n) toast(`عندك ${n} ملاحظات جديدة من المستخدمين، تلقاهم في شاشة المستخدمين.`); });
   if (wantWelcome) { wantWelcome = false; setTimeout(welcome, 350); }
 }
 async function refresh(force) {
@@ -3794,12 +3851,13 @@ R.users = () => {
   const roleSel = (v, attrs) => `<select class="sel" ${attrs}>${Object.keys(E.ROLES).map(r => `<option value="${r}"${r === v ? ' selected' : ''}>${esc(E.ROLES[r])}</option>`).join('')}</select>`;
   return `<h2>المستخدمون والصلاحيات</h2><p class="lede">أنت تضيف كل موظف بحسابه وكلمة مروره، وتعطيه دوره. الدور يحدد ما يستطيع إنشاءه واعتماده، والسيرفر يفرض ذلك. لا يُحذف مستخدم له عمليات؛ يُوقف فقط.</p>
   <div id="admE"></div>
+  ${fbPanel()}
   <div class="panel"><h3>إضافة موظف</h3><form id="addUserF" novalidate><div class="f">
     <label>الاسم<input name="name"></label><label>اسم المستخدم <small class="hint">حروف إنجليزية وأرقام، مثل ashraf</small><input name="email" type="text" autocapitalize="none" spellcheck="false" dir="ltr"></label>
     <label>الدور${roleSel('site', 'name="role"')}</label>
     <label>كلمة المرور المؤقتة<input name="password" dir="ltr" value="${genPw()}"></label>
     <label class="opt" style="grid-column:1/-1;align-items:center"><input type="checkbox" name="is_admin" style="margin:0"> <span>مسؤول منظومة (يدير المستخدمين)</span></label></div>
-    <p><button class="btn p" type="submit" data-adm>إضافة الموظف</button> <span class="hint">أعطِ الموظف بريده وكلمة المرور المؤقتة.</span></p></form></div>
+    <p><button class="btn p" type="submit" data-adm>إضافة الموظف</button> <span class="hint">أعطِ الموظف اسم المستخدم وكلمة المرور المؤقتة.</span></p></form></div>
   <h3>الموظفون</h3><div class="panel scroll"><table class="stack"><thead><tr><th>الاسم</th><th>اسم المستخدم</th><th>الدور</th><th>الحالة</th><th></th></tr></thead><tbody>
   ${usersCache.map(u => `<tr><td>${esc(u.name)}${u.is_admin ? ' <span class="chip" style="color:var(--c2)">مسؤول</span>' : ''}${u.user_id === member.user_id ? ' <small class="hint">(أنت)</small>' : ''}</td><td dir="ltr">${esc(showUser(u.email))}</td>
     <td>${roleSel(u.role, `data-urole="${esc(u.user_id)}"`)}</td><td>${u.active ? '<span class="chip st-approved">نشط</span>' : '<span class="chip st-cancelled">موقوف</span>'}</td>
