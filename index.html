@@ -3116,6 +3116,19 @@ function itemDefault(code) {
 }
 function itemWh(it) { const f = $('#frm'); if (!f || !it || !it.wh || !['ISS', 'OB'].includes(form) || !f.warehouse || f.dataset.whm === '1') return; if ([...f.warehouse.options].some(o => o.value === it.wh)) f.warehouse.value = it.wh; }
 function grnWh() { const f = $('#frm'); if (!f || !f.po || !f.warehouse || f.dataset.whm === '1') return; const po = E.docOf(S, f.po.value), it = po && po.lines[0] && E.byCode(S.items, po.lines[0].item); if (it && it.wh && [...f.warehouse.options].some(o => o.value === it.wh)) f.warehouse.value = it.wh; }
+// كود الصنف يتولد تلقائيًا من المخزن: WH-02-001، WH-02-002 ...
+function nextItemCode(wh) {
+  const re = new RegExp('^' + wh + '-(\\d{3})$'), n = S.items.reduce((m, i) => { const x = re.exec(i.code); return x ? Math.max(m, +x[1]) : m; }, 0);
+  return n >= 999 ? '' : wh + '-' + String(n + 1).padStart(3, '0');
+}
+function mdKind() {
+  const f = $('#frm'); if (!f || !f.kind || !f.code) return;
+  const item = f.kind.value === 'item', h = $('#codeH');
+  f.code.readOnly = item;
+  if (item) { const wh = f.wh && f.wh.value; f.code.value = wh ? nextItemCode(wh) : ''; if (h) h.textContent = wh ? '(تلقائي حسب المخزن)' : '(اختار المخزن أولًا)'; }
+  else { if (f.code.dataset.auto) f.code.value = ''; if (h) h.textContent = ''; }
+  f.code.dataset.auto = item ? '1' : '';
+}
 function applyItemDefault(code) {
   const f = $('#frm'); if (!f || !f.wbs || !f.cbs || !['PR', 'ISS'].includes(form)) return;
   const h = $('#idefH'), d = itemDefault(code);
@@ -3870,7 +3883,7 @@ const FORMS = {
     return `<div class="f"><label>من مخزن<select name="from">${act.map(wo).join('')}</select></label><label>إلى مخزن<select name="to">${act.map(wo).join('')}</select></label>${dateIn()}<label>ملاحظات<input name="note" placeholder="سبب التحويل"></label></div>
     <div id="lines">${itemLine('TRF')}</div><p><button type="button" class="btn s" data-addline="TRF">+ إضافة صنف</button></p>`; },
   MD: () => `<div class="f"><label>نوع الكود<select name="kind">${Object.keys(E.MD).map(k => `<option value="${k}">${E.MD[k].label}</option>`).join('')}</select></label>
-    <label>الكود<input name="code" dir="ltr" placeholder="${esc(E.MD.item.ex)}"></label><label>الاسم<input name="name"></label>
+    <label>الكود <small class="hint" id="codeH"></small><input name="code" dir="ltr" placeholder="${esc(E.MD.item.ex)}"></label><label>الاسم<input name="name"></label>
     <label class="itm">وحدة القياس<select name="unit">${E.UNITS.map(u => `<option>${u}</option>`).join('')}</select></label><label class="itm">السعر المرجعي (د.ل) <small>(اختياري)</small><input name="refPrice" inputmode="decimal"></label><label class="itm">المخزن اللي ينزل فيه<select name="wh"><option value="">— اختر المخزن —</option>${S.warehouses.filter(w => w.status === 'active').map(w => `<option value="${esc(w.code)}"${S.warehouses.filter(v => v.status === 'active').length === 1 ? ' selected' : ''}>${esc(w.code)} — ${esc(w.name)}</option>`).join('')}</select></label><label class="whp" style="display:none">المشروع التابع له<select name="project"><option value="">عام للشركة</option>${S.projects.map(p => `<option value="${esc(p.code)}"${p.code === PC() ? ' selected' : ''}>${esc(p.code)} — ${esc(p.name)}</option>`).join('')}</select></label></div>`
 };
 function openForm(t, errHtml, pre) {
@@ -3879,6 +3892,7 @@ function openForm(t, errHtml, pre) {
   <div id="fe">${errHtml || ''}</div><form id="frm" novalidate>${FORMS[t]()}<div class="acts"><button class="btn p" type="submit">حفظ وإرسال للاعتماد</button><button class="btn" type="button" data-close>إلغاء</button></div></form>`;
   if (pre) { const f = $('#frm'); if (f) Object.keys(pre).forEach(k => { if (f[k] && [...(f[k].options || [])].some(o => o.value === pre[k])) f[k].value = pre[k]; }); }
   if (['PO', 'GRN', 'INV', 'PAY', 'CL', 'OCL', 'CO', 'RR'].includes(t)) srcLines(pre);
+  if (t === 'MD') mdKind();
   if (t === 'GRN') grnWh();
   if (t === 'REC') { const f = $('#frm'); if (f && f.claim) { const v = E.docOf(S, f.claim.value); f.amount.value = (E.payable(v) - E.paidOn(S, v.no, ['approved', 'submitted'])) / 1000; } }
   availLine(); lineTotal(); showOv();
@@ -4398,6 +4412,7 @@ document.addEventListener('change', e => {
   if (t.name === 'po' && form === 'GRN') grnWh();
   if (t.name === 'claim' && form === 'REC') { const v = E.docOf(S, t.value); $('#frm').amount.value = (E.payable(v) - E.paidOn(S, v.no, ['approved', 'submitted'])) / 1000; }
   if (t.id === 'ledAcc') { acctAcc = t.value; render(); }
+  if (form === 'MD' && (t.name === 'kind' || t.name === 'wh')) mdKind();
   if (t.name === 'kind') { const k = t.value; $('#frm').code.placeholder = E.MD[k].ex; document.querySelectorAll('.itm').forEach(x => x.style.display = k === 'item' ? '' : 'none'); document.querySelectorAll('.whp').forEach(x => x.style.display = k === 'warehouse' ? '' : 'none'); }
   if (form === 'TRF' && t.name === 'from') { const b = $('#lines'); if (b) b.innerHTML = itemLine('TRF'); }
 });
