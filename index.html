@@ -320,6 +320,8 @@ tr.g0 td{font-weight:700;background:rgb(255 255 255/.045)}tr.g1 td{font-weight:6
 .f input,.f select,.f textarea,.ln input,.ln select,.reason,.sel{min-height:42px;font-size:15px;padding:6px 12px;border:1px solid var(--line2);border-radius:10px;background:rgb(4 10 16/.45);width:100%;color:var(--ink);transition:border-color .15s,box-shadow .15s}
 .f input:focus,.f select:focus,.f textarea:focus,.ln input:focus,.ln select:focus,.reason:focus,.sel:focus{border-color:rgb(240 122 42/.6);box-shadow:0 0 0 3px rgb(240 122 42/.15);outline:0}
 .ln input[readonly]{background:rgb(255 255 255/.03);color:var(--mute);border-style:dashed}
+.ln2 [data-iname]:empty{display:none}.ln2 [data-iname]{color:var(--brick)}
+.estbox{display:flex;align-items:center;min-height:42px;box-sizing:border-box;padding:0 12px;border:1px dashed var(--line);border-radius:10px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ln2{grid-template-columns:minmax(0,2fr) minmax(0,1.1fr) minmax(0,.7fr) minmax(0,.9fr) minmax(0,1fr) 40px!important}
 .ln{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,.7fr) minmax(0,1fr) minmax(0,1fr) 40px;gap:10px;align-items:end;padding:12px 0;border-bottom:1px dashed var(--line)}
 .ln label{display:grid;gap:4px;font-size:12.5px;color:var(--mute)}
@@ -4667,10 +4669,10 @@ function itemLine(t, l) {
   const wh0 = (($('#frm') || {}).elements || {})[t === 'TRF' ? 'from' : 'warehouse']; const whc = (wh0 && wh0.value) || 'WH-01';
   const avail = t === 'ISS' || t === 'TRF' ? E.rq(E.stockOf(S, whc, it.code).qty - E.pendingIssueQty(S, whc, it.code)) : null;
   const sfx = itemsDL(t === 'PR' ? prWh() : '');
-  return `<div class="ln ln2"><label>اسم الصنف<input data-f="iname" list="itemsNDL${sfx}" value="${esc(it.name)}" autocomplete="off"></label><label>رمز الصنف<input data-f="item" list="itemsDL${sfx}" value="${esc(it.code)}" autocomplete="off" dir="ltr"><small class="hint" data-iname>${esc(it.unit || '')}</small></label>
+  return `<div class="ln ln2"><label>اسم الصنف<input data-f="iname" list="itemsNDL${sfx}" value="${esc(it.name)}" autocomplete="off"></label><label>رمز الصنف<input data-f="item" list="itemsDL${sfx}" value="${esc(it.code)}" autocomplete="off" dir="ltr"><small class="hint" data-iname></small></label>
   <label>الوحدة<select data-f="unit"${it.unit ? ' disabled' : ''}>${it.unit ? '' : '<option value="">—</option>'}${E.UNITS.map(u => `<option${u === it.unit ? ' selected' : ''}>${u}</option>`).join('')}</select></label>
   <label>الكمية${avail !== null ? ` <small>(متاح ${esc(E.fmtQ(avail))})</small>` : ''}<input data-f="qty" inputmode="decimal" value="${esc(l.qty ?? '')}"></label>
-  ${t === 'PR' ? `<label>السعر التقديري <small>(تلقائي)</small><output data-est>${estTxt(it.code)}</output></label>` : '<span></span>'}
+  ${t === 'PR' ? `<label>السعر التقديري<output data-est class="estbox">${estTxt(it.code)}</output></label>` : '<span></span>'}
   <button type="button" class="x" data-rmline aria-label="حذف البند">×</button></div>`;
 }
 function obLine(l) {
@@ -4720,7 +4722,7 @@ const FORMS = {
     <label>المورد / المستفيد<input name="supplier"></label><label>المبلغ (د.ل)<input name="amount" inputmode="decimal"></label>
     <label>المصدر<select name="source">${E.HX_SOURCES.map(s => `<option>${s}</option>`).join('')}</select></label><label>طريقة الدفع<select name="pay"><option value="cash">نقدًا</option><option value="bank">حوالة مصرفية</option></select></label>
     <label style="grid-column:span 2">اسم ملف المستند (للرفع بالجملة)<input name="file" dir="ltr"></label>${hxCodeFields()}</div>`,
-  PR: () => `<p class="hint" style="margin-top:0">اختار الصنف أولاً، ويتعبى WBS والنشاط تلقائيًا حسبه.</p><div class="f">${S.prFlow ? `<label>القسم الطالب<select name="dept">${(S.departments || []).filter(d => d.status !== 'inactive' && (!myDept() || d.code === myDept())).map(d => `<option value="${esc(d.code)}"${d.head === me || d.code === myDept() ? ' selected' : ''}>${esc(d.name)} — رئيسه: ${esc(uname(d.head))}</option>`).join('')}</select></label>` : ''}${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}${dateIn()}<label>المخزن <small class="hint">(اختياري: يحصر الأصناف في مخزن)</small><select name="pwh"><option value="">— كل المخازن —</option>${opts(S.warehouses.filter(w => w.status === 'active'))}</select></label><label>ملاحظات<input name="note"></label></div><p class="hint" id="idefH"></p><p class="hint" id="avl"></p>
+  PR: () => `<p class="hint" style="margin-top:0">اختار الصنف أولاً، ويتعبى WBS والنشاط تلقائيًا حسبه.</p><div class="f">${S.prFlow ? `<label>القسم الطالب<select name="dept">${(S.departments || []).filter(d => d.status !== 'inactive' && (!myDept() || d.code === myDept())).map(d => `<option value="${esc(d.code)}"${d.head === me || d.code === myDept() ? ' selected' : ''}>${esc(d.name)} — رئيسه: ${esc(uname(d.head))}</option>`).join('')}</select></label>` : ''}${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}${dateIn()}<label>المخزن (اختياري)<select name="pwh"><option value="">كل المخازن</option>${opts(S.warehouses.filter(w => w.status === 'active'))}</select></label><label style="grid-column:1/-1">ملاحظات<input name="note" placeholder="اختياري"></label></div><p class="hint" id="idefH"></p><p class="hint" id="avl"></p>
     <div id="lines">${itemLine('PR')}</div><p><button type="button" class="btn s" data-addline="PR">+ إضافة صنف</button> <span class="hint" id="ltot"></span></p>`,
   PO: () => { const prs = S.docs.PR.filter(inP).filter(p => p.status === 'approved' && p.lines.some((l, i) => E.orderedQty(S, p.no, i) < l.qty));
     if (!prs.length) return '<p class="hint">لا توجد طلبات شراء معتمدة بكميات متبقية.</p>';
@@ -5620,7 +5622,7 @@ document.addEventListener('change', e => {
   if (t.name === 'pwh' && form === 'PR') { const sfx = itemsDL(t.value); document.querySelectorAll('#lines [data-f=item]').forEach(x => x.setAttribute('list', 'itemsDL' + sfx)); document.querySelectorAll('#lines [data-f=iname]').forEach(x => x.setAttribute('list', 'itemsNDL' + sfx)); return; }
   if (t.dataset.f === 'item') { const r = t.closest('.ln'), v = t.value.trim().split(/\s/)[0]; const it = E.byCode(S.items, v) || S.items.find(i => i.name.toLowerCase() === t.value.trim().toLowerCase()); const nm = r.querySelector('[data-iname]');
     if (!it) { if (nm) nm.textContent = 'رمز غير موجود في دليل الأصناف'; return; }
-    t.value = it.code; const inm = r.querySelector('[data-f=iname]'); if (inm) inm.value = it.name; if (nm) nm.textContent = inm ? (it.unit || '') : it.name + (it.unit ? ' — ' + it.unit : ''); const u = r.querySelector('[data-f=unit]'); if (u) { u.disabled = !!it.unit; u.value = it.unit || ''; } const p = r.querySelector('[data-f=price]'); if (p && form !== 'OB') p.value = it.refPrice ? it.refPrice / 1000 : ''; const es = r.querySelector('[data-est]'); if (es) es.innerHTML = estTxt(it.code); itemWh(it); lineTotal(); applyItemDefault(it.code); }
+    t.value = it.code; const inm = r.querySelector('[data-f=iname]'); if (inm) inm.value = it.name; if (nm) nm.textContent = inm ? '' : it.name + (it.unit ? ' — ' + it.unit : ''); const u = r.querySelector('[data-f=unit]'); if (u) { u.disabled = !!it.unit; u.value = it.unit || ''; } const p = r.querySelector('[data-f=price]'); if (p && form !== 'OB') p.value = it.refPrice ? it.refPrice / 1000 : ''; const es = r.querySelector('[data-est]'); if (es) es.innerHTML = estTxt(it.code); itemWh(it); lineTotal(); applyItemDefault(it.code); }
   if ((t.name === 'wbs' || t.name === 'cbs') && e.isTrusted && t.form && t.form.id === 'frm') { t.form.dataset.manual = '1'; const h = $('#idefH'); if (h) { h.className = 'hint'; h.textContent = ''; } }
   if (t.name === 'warehouse' && e.isTrusted && t.form && t.form.id === 'frm') t.form.dataset.whm = '1';
   if (t.name === 'wbs' || t.name === 'cbs') availLine();
