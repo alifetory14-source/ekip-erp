@@ -322,6 +322,7 @@ tr.g0 td{font-weight:700;background:rgb(255 255 255/.045)}tr.g1 td{font-weight:6
 .ln label{display:grid;gap:4px;font-size:12.5px;color:var(--mute)}
 .errs{background:rgb(255 90 80/.1);border:1px solid rgb(255 138 128/.4);border-inline-start:4px solid var(--bad);border-radius:12px;padding:12px 16px;margin-block:14px}
 .errs b{color:var(--bad)}.errs ul{margin:6px 0 0;padding-inline-start:18px}.errs li{margin:5px 0}.errs li small{display:block;color:var(--mute);font-size:13px}
+.oks{background:rgb(60 190 120/.12);border:1px solid rgb(90 200 140/.4);border-inline-start:4px solid var(--ok,#2fa36b);border-radius:12px;padding:12px 16px;margin-block:14px}
 .warn{background:rgb(243 194 107/.09);border:1px solid rgb(243 194 107/.35);border-inline-start:4px solid var(--warn);border-radius:12px;padding:10px 14px;margin-block:0 14px;font-size:14px}
 .meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px 22px;margin-block:0 18px;background:rgb(255 255 255/.03);border:1px solid var(--line);border-radius:12px;padding:16px}
 .meta div{font-size:14.5px}.meta span{display:block;font-size:12px;color:var(--mute);margin-bottom:2px}
@@ -3953,7 +3954,8 @@ function showGate(kind, msg, extra) {
     <div class="f" style="grid-template-columns:1fr"><label>اسم المستخدم<input name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" required></label>
     <label>كلمة المرور<input name="password" type="password" autocomplete="current-password" dir="ltr" required></label></div>
     <p><button class="btn p" type="submit" style="width:100%;justify-content:center">دخول</button></p>
-    <p class="hint">نسيت كلمة المرور أو ما عندكش حساب؟ تواصل مع مسؤول المنظومة.</p>
+    <p style="text-align:center;margin:4px 0 0"><button class="btn s" type="button" id="fgt">نسيت كلمة المرور؟</button></p>
+    <p class="hint">ما عندكش حساب؟ تواصل مع مسؤول المنظومة.</p>
     <p style="text-align:center"><button class="btn s" type="button" id="lang2">English</button></p></form></div>`;
   if (kind === 'setup') g.innerHTML = `<div class="gside" style="grid-column:1/-1"><form class="gbox glass" id="setupF" novalidate style="width:min(640px,100%)">
     <h2>تجهيز المنظومة لأول مرة</h2><p class="lede">أنت أول من يدخل، فستكون <b>مسؤول المنظومة</b>: تضيف الموظفين وتعطيهم الصلاحيات. (${esc(extra || '')})</p>
@@ -3964,6 +3966,20 @@ function showGate(kind, msg, extra) {
     <label class="opt"><input type="radio" name="mode" value="demo"> <span><b>بيانات تدريب (سيناريو الملعب)</b><br><small class="hint">للتجربة وتدريب الموظفين. يمكنك لاحقًا بدء بداية نظيفة من شاشة المستخدمين.</small></span></label>
     <div class="f" id="cleanF"><label style="grid-column:1/-1">اسم المشروع<input name="projectName"></label><label>تاريخ البدء<input type="date" name="startDate"></label><label>تاريخ الإنهاء التعاقدي<input type="date" name="endDate"></label></div>
     <p><button class="btn p" type="submit">تجهيز المنظومة</button></p></form></div>`;
+  if (kind === 'forgot') g.innerHTML = `<div class="gside" style="grid-column:1/-1"><form class="gbox glass" id="fgtF" novalidate style="width:min(460px,100%)">
+    <h2>نسيت كلمة المرور</h2>
+    ${msg ? `<div class="${extra === 'ok' ? 'oks' : 'errs'}">${esc(msg)}</div>` : ''}
+    <p class="hint" style="margin:0 0 14px">لو حسابك مسجّل بإيميل حقيقي، اكتبه هنا ونبعثولك رابط لتغيير كلمة المرور.<br>لو تدخل باسم مستخدم بدون إيميل، كلّم مسؤول المنظومة يغيّرها لك من شاشة المستخدمين.</p>
+    <div class="f" style="grid-template-columns:1fr"><label>الإيميل أو اسم المستخدم<input name="who" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" required></label></div>
+    <p><button class="btn p" type="submit" style="width:100%;justify-content:center">ابعث رابط التغيير</button></p>
+    <p style="text-align:center"><button class="btn s" type="button" id="toLogin">رجوع لتسجيل الدخول</button></p></form></div>`;
+  if (kind === 'newpw') g.innerHTML = `<div class="gside" style="grid-column:1/-1"><form class="gbox glass" id="npwF" novalidate style="width:min(460px,100%)">
+    <h2>كلمة مرور جديدة</h2>
+    ${msg ? `<div class="errs">${esc(msg)}</div>` : ''}
+    <p class="hint" style="margin:0 0 14px">8 خانات على الأقل، فيها حروف وأرقام.</p>
+    <div class="f" style="grid-template-columns:1fr"><label>كلمة المرور الجديدة<input name="pw" type="password" autocomplete="new-password" dir="ltr" required></label>
+    <label>أعد كتابتها<input name="pw2" type="password" autocomplete="new-password" dir="ltr" required></label></div>
+    <p><button class="btn p" type="submit" style="width:100%;justify-content:center">حفظ كلمة المرور</button></p></form></div>`;
   if (kind === 'msg') g.innerHTML = `<div class="gside" style="grid-column:1/-1"><div class="gbox glass"><h2>${esc(msg)}</h2><p class="hint">${esc(extra || '')}</p><p><button class="btn" type="button" id="logout2">تسجيل الخروج</button></p></div></div>`;
   applyLang();
   const f = g.querySelector('input'); if (f) f.focus();
@@ -3990,13 +4006,18 @@ async function refresh(force) {
   if (j.ok && !j.same && j.state) { S = j.state; ver = j.version; if (!$('#ov').classList.contains('on')) render(); else renderTop(); }
 }
 async function logout() { BG.map = {}; applyBg(); try { if (!MOCK) await sbc.auth.signOut(); } catch (e) {} member = null; S = null; showGate('login'); }
+let recovering = false;
 async function boot() {
   $('.app').hidden = true;
   if (MOCK) { showGate('login'); return; }
   if (!window.supabase || !SB_URL) { showGate('msg', 'تعذر تحميل مكتبة الاتصال.', 'تحقق من الإنترنت ثم أعد تحميل الصفحة.'); return; }
+  recovering = /type=recovery/.test(location.hash + location.search);
   sbc = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+  sbc.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') { recovering = true; showGate('newpw'); } });
   const s = await sbc.auth.getSession();
-  if (s.data && s.data.session) startApp(); else showGate('login');
+  if (/error_code=otp_expired|error=access_denied/.test(location.hash)) { history.replaceState(null, '', location.pathname); showGate('forgot', 'الرابط انتهت صلاحيته أو استُعمل قبل. اطلب رابط جديد.'); }
+  else if (recovering && s.data && s.data.session) showGate('newpw');
+  else if (s.data && s.data.session) startApp(); else showGate('login');
   setInterval(() => { if (document.visibilityState === 'visible') refresh(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
 }
@@ -4008,6 +4029,24 @@ async function doLogin(f) {
   const { error } = await sbc.auth.signInWithPassword({ email, password: pw });
   if (error) { showGate('login', /invalid/i.test(error.message) ? 'اسم المستخدم أو كلمة المرور غير صحيحة.' : 'تعذر الدخول: ' + error.message); return; }
   startApp();
+}
+function strongPw(pw) { return pw.length >= 8 && /[A-Za-z\u0600-\u06FF]/.test(pw) && /\d/.test(pw); }
+async function doForgot(f) {
+  const v = f.elements.who.value.trim();
+  if (!v) { showGate('forgot', 'اكتب الإيميل أو اسم المستخدم.'); return; }
+  const email = toLogin(v);
+  if (/@ekip\.local$/i.test(email)) { showGate('forgot', 'هذا الحساب باسم مستخدم بدون إيميل، فما نقدروش نبعثوله رابط. اطلب من مسؤول المنظومة يغيّر كلمة المرور من شاشة «المستخدمين».'); return; }
+  f.querySelector('button[type=submit]').disabled = true;
+  if (!MOCK) { const { error } = await sbc.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname }); if (error && !/rate|seconds/i.test(error.message)) { showGate('forgot', 'تعذر الإرسال: ' + error.message); return; } if (error) { showGate('forgot', 'استنى شوية قبل ما تطلب رابط ثاني.'); return; } }
+  showGate('forgot', 'لو الإيميل مسجّل عندنا، توصلك رسالة فيها رابط. افتحها من نفس الجهاز وغيّر كلمة المرور. شوف حتى صندوق الرسائل غير المرغوبة (Spam).', 'ok');
+}
+async function doNewPw(f) {
+  const pw = f.elements.pw.value, pw2 = f.elements.pw2.value;
+  if (!strongPw(pw)) { showGate('newpw', 'كلمة المرور لازم 8 خانات على الأقل وفيها حروف وأرقام.'); return; }
+  if (pw !== pw2) { showGate('newpw', 'الكلمتين مش متطابقات.'); return; }
+  f.querySelector('button[type=submit]').disabled = true;
+  if (!MOCK) { const { error } = await sbc.auth.updateUser({ password: pw }); if (error) { showGate('newpw', 'تعذر الحفظ: ' + error.message); return; } }
+  recovering = false; toast('تم تغيير كلمة المرور.'); wantWelcome = true; startApp();
 }
 async function doSetup(f) {
   const el = f.elements, body = { name: el.name.value, role: el.role.value, mode: el.mode.value, projectName: el.projectName.value, startDate: el.startDate.value, endDate: el.endDate.value };
@@ -4213,6 +4252,7 @@ document.addEventListener('change', e => {
 document.addEventListener('change', e => { if (e.target.closest('#blines')) lineTotal(); });
 document.addEventListener('change', e => { const k = e.target.dataset && e.target.dataset.bgup; if (k && e.target.files && e.target.files[0]) uploadBg(k, e.target.files[0]); });
 document.addEventListener('input', e => { if (e.target.id === 'bgDim') { try { localStorage.setItem('erp_bg_dim', e.target.value); } catch (x) {} applyBg(); } });
+document.addEventListener('click', e => { const t = e.target.closest('#fgt,#toLogin'); if (!t) return; if (t.id === 'fgt') { const v = $('#loginF') && $('#loginF').elements.email.value; showGate('forgot'); if (v) $('#fgtF').elements.who.value = v; } else showGate('login'); });
 document.addEventListener('click', e => { const b = e.target.closest('[data-bgdel]'); if (b && !b.disabled) delBg(b.dataset.bgdel); });
 document.addEventListener('input', e => { if (e.target.closest('#blines')) lineTotal(); });
 document.addEventListener('input', e => { if (e.target.id === 'aq') { auditQ = e.target.value; const p = e.target.selectionStart; render(); const n = $('#aq'); n.focus(); n.setSelectionRange(p, p); } else if (e.target.closest('#lines')) lineTotal(); });
@@ -4220,6 +4260,8 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target;
   if (f.id === 'loginF') { wantWelcome = true; return doLogin(f); }
+  if (f.id === 'fgtF') return doForgot(f);
+  if (f.id === 'npwF') return doNewPw(f);
   if (f.id === 'hxcF') { const no = f.closest('[data-doc]').dataset.doc, x = {}; [...f.elements].forEach(el => { if (el.name) x[el.name] = el.value.trim(); });
     exec('classifyHX', [no, x]).then(() => { save(); render(); openDoc(no); toast('تم حفظ التصنيف'); }).catch(err => openDoc(no, errBox(err))); return; }
   if (f.id === 'searchF') { const q = $('#q').value.trim().toUpperCase(); if (!q || !S) return; const d = E.docOf(S, q) || Object.values(S.docs).flat().find(x => x.no.endsWith(q) || (x.invoiceNo && x.invoiceNo.toUpperCase() === q) || (x.ref && String(x.ref).toUpperCase() === q)); if (d) { $('#q').value = ''; openDoc(d.no); } else toast('ما لقيتش مستند بهذا الرقم: ' + q); return; }
