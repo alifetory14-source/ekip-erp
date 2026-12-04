@@ -3121,13 +3121,25 @@ function nextItemCode(wh) {
   const re = new RegExp('^' + wh + '-(\\d{3})$'), n = S.items.reduce((m, i) => { const x = re.exec(i.code); return x ? Math.max(m, +x[1]) : m; }, 0);
   return n >= 999 ? '' : wh + '-' + String(n + 1).padStart(3, '0');
 }
+// الترقيم التلقائي لكل الأكواد: التالي بعد أكبر رقم موجود
+function nextSeq(list, re, pad, pre) {
+  const n = list.reduce((m, r) => { const x = re.exec(r.code); return x ? Math.max(m, +x[1]) : m; }, 0);
+  const v = String(n + 1); return v.length > pad ? '' : pre + v.padStart(pad, '0');
+}
+function nextCode(kind, f) {
+  if (kind === 'item') { const wh = f.wh && f.wh.value; return wh ? nextItemCode(wh) : ''; }
+  if (kind === 'supplier') return nextSeq(S.suppliers, /^SUP-(\d{4})$/, 4, 'SUP-');
+  if (kind === 'warehouse') return nextSeq(S.warehouses, /^WH-(\d{2})$/, 2, 'WH-');
+  if (kind === 'wbs') { const pc = PC(); return nextSeq(pWbs(), new RegExp('^' + pc.replace(/[-.]/g, '\\$&') + '\\.(\\d{2})$'), 2, pc + '.'); }
+  if (kind === 'cbs') { const nums = S.cbs.filter(c => /^\d{2,4}$/.test(c.code)); if (!nums.length) return ''; const len = Math.max(...nums.map(c => c.code.length)); return nextSeq(nums, new RegExp('^(\\d{' + len + '})$'), len, ''); }
+  return '';
+}
+const CODE_LOCK = { item: 1, supplier: 1, warehouse: 1 };
 function mdKind() {
   const f = $('#frm'); if (!f || !f.kind || !f.code) return;
-  const item = f.kind.value === 'item', h = $('#codeH');
-  f.code.readOnly = item;
-  if (item) { const wh = f.wh && f.wh.value; f.code.value = wh ? nextItemCode(wh) : ''; if (h) h.textContent = wh ? '(تلقائي حسب المخزن)' : '(اختار المخزن أولًا)'; }
-  else { if (f.code.dataset.auto) f.code.value = ''; if (h) h.textContent = ''; }
-  f.code.dataset.auto = item ? '1' : '';
+  const k = f.kind.value, h = $('#codeH'), v = nextCode(k, f), lock = !!CODE_LOCK[k];
+  f.code.readOnly = lock; f.code.value = v;
+  if (h) h.textContent = k === 'item' && !(f.wh && f.wh.value) ? '(اختار المخزن أولًا)' : lock ? '(تلقائي)' : v ? '(مقترح تلقائيًا؛ عدّله لو كود ERP الشركة مختلف)' : '(اكتب كود ERP الشركة)';
 }
 function applyItemDefault(code) {
   const f = $('#frm'); if (!f || !f.wbs || !f.cbs || !['PR', 'ISS'].includes(form)) return;
@@ -4013,7 +4025,7 @@ function deptPanel() {
   ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td>${esc(d.name)}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
   <div id="depE"></div>
   ${can ? `<details style="margin-top:10px"${deps.length ? '' : ' open'}><summary style="cursor:pointer;min-height:32px;font-weight:600">+ إضافة قسم</summary>
-  <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم<input name="code" dir="ltr" placeholder="DEP-${String(deps.length + 1).padStart(2, '0')}" value="DEP-${String(deps.length + 1).padStart(2, '0')}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
+  <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم <small class="hint">(تلقائي)</small><input name="code" dir="ltr" readonly value="${esc(nextSeq(deps, /^DEP-(\d{2})$/, 2, 'DEP-'))}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
   <p><button class="btn p" type="submit">إضافة القسم</button></p></form></details>` : ''}</div>`;
 }
 document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.dhead) return;
