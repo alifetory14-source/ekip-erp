@@ -1036,6 +1036,17 @@ function signPR(S, uid, no, x) {
   log(S, uid, PR_STAGES[from], d.no, note);
   return d;
 }
+// دور القسم: الموظف اللي ينحط في القسم ياخذ دوره تلقائيًا (ما عدا مدير المشروع والمدير المالي والمراجع)
+const DEPT_ROLES = ['site', 'tech', 'plan', 'store', 'proc', 'acc'];
+const KEEP_ROLE = ['pm', 'fm', 'aud'];
+function applyDeptRole(S, uid, u, dep) {
+  if (!u || !dep || !dep.role || KEEP_ROLE.includes(u.role) || u.role === dep.role) return;
+  const before = ROLES[u.role] || u.role || '—'; u.role = dep.role;
+  log(S, uid, 'تغيير دور مستخدم حسب قسمه', u.name, before + ' ← ' + ROLES[dep.role] + ' (' + dep.name + ')');
+}
+function checkDeptRole(errs, role) {
+  if (role && !DEPT_ROLES.includes(role)) errs.push(E('دور القسم غير صحيح.', 'اختر من: ' + DEPT_ROLES.map(r => ROLES[r]).join('، ') + '.'));
+}
 function addDept(S, uid, x) {
   needPerm(S, uid, 'MD.create');
   const errs = [], code = String(x.code || '').trim().toUpperCase(), name = String(x.name || '').trim();
@@ -1045,9 +1056,11 @@ function addDept(S, uid, x) {
   if (!name) errs.push(E('اسم القسم مطلوب.', 'مثل: القسم الفني، الكهرباء، الإدارة.'));
   else if (S.departments.some(d => d.name === name)) errs.push(E('يوجد قسم بنفس الاسم.', ''));
   if (!user(S, x.head)) errs.push(E('رئيس القسم مطلوب.', 'اختر رئيس القسم من المستخدمين.'));
+  checkDeptRole(errs, x.role);
   check(errs);
   const rec = { code, name, head: x.head, status: 'active', createdBy: uid, createdAt: now(S) };
-  S.departments.push(rec); S.prFlow = true; if (!user(S, x.head).dept) user(S, x.head).dept = code;
+  if (x.role) rec.role = x.role;
+  S.departments.push(rec); S.prFlow = true; const hu = user(S, x.head); if (!hu.dept) { hu.dept = code; applyDeptRole(S, uid, hu, rec); }
   log(S, uid, 'إضافة قسم', code, name + ' — رئيس القسم: ' + user(S, x.head).name);
   return rec;
 }
@@ -1058,14 +1071,26 @@ function setUserDept(S, uid, userId, code) {
   if (code && !byCode(S.departments || [], code)) throw new VErr([E('القسم غير موجود.', 'اختر القسم من القائمة.')]);
   const before = u.dept || '—'; if (code) u.dept = code; else delete u.dept;
   log(S, uid, 'تغيير قسم مستخدم', u.name, before + ' ← ' + (code || '—'));
+  if (code) applyDeptRole(S, uid, u, byCode(S.departments, code));
   return u;
+}
+function setDeptRole(S, uid, code, role) {
+  needPerm(S, uid, 'MD.create');
+  const d = byCode(S.departments || [], code), errs = [];
+  if (!d) throw new VErr([E('القسم غير موجود.', '')]);
+  checkDeptRole(errs, role); check(errs);
+  const before = d.role ? ROLES[d.role] : '—';
+  if (role) d.role = role; else delete d.role;
+  log(S, uid, 'تغيير دور قسم', code, d.name + ': ' + before + ' ← ' + (role ? ROLES[role] : '—'));
+  S.users.filter(u => u.dept === code).forEach(u => applyDeptRole(S, uid, u, d));
+  return d;
 }
 function setDeptHead(S, uid, code, head) {
   needPerm(S, uid, 'MD.create');
   const d = byCode(S.departments || [], code);
   if (!d) throw new VErr([E('القسم غير موجود.', '')]);
   if (!user(S, head)) throw new VErr([E('رئيس القسم مطلوب.', 'اختر من المستخدمين.')]);
-  const before = (user(S, d.head) || {}).name || '—'; d.head = head; if (!user(S, head).dept) user(S, head).dept = code;
+  const before = (user(S, d.head) || {}).name || '—'; d.head = head; if (!user(S, head).dept) { user(S, head).dept = code; applyDeptRole(S, uid, user(S, head), d); }
   log(S, uid, 'تغيير رئيس قسم', code, d.name + ': ' + before + ' ← ' + user(S, head).name);
   return d;
 }
@@ -2868,6 +2893,10 @@ function runTests() {
     setUserDept(S, 'u5', 't2', 'DEP-01');
     eq(createPR(S, 't2', { dept: 'DEP-02', wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1 }] }).dept, 'DEP-01', 'الموظف يطلب باسم قسمه فقط');
     rejects(() => setUserDept(S, 't2', 't2', 'DEP-02'), 'صلاحية');
+    setDeptRole(S, 'u5', 'DEP-01', 'store');
+    eq(user(S, 't2').role, 'store', 'موظف القسم ياخذ دور القسم');
+    rejects(() => setDeptRole(S, 'u5', 'DEP-01', 'fm'), 'دور القسم');
+    setUserDept(S, 'u5', 'u4', 'DEP-01'); eq(user(S, 'u4').role, 'pm', 'مدير المشروع يحافظ على دوره');
   });
   T('تعدد المشاريع', 'مشروع جديد بميزانية مستقلة: يُقفل وحده، ومستنداته مربوطة به، والمشروع الأول ما يتأثرش', () => {
     const S = fresh();
@@ -2897,7 +2926,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -4043,19 +4072,22 @@ function projectsPanel() {
 document.addEventListener('click', e => { const b = e.target.closest('[data-cp]'); if (b) setCP(b.dataset.cp); });
 function deptPanel() {
   const can = E.can(S, me, 'MD.create'), deps = S.departments || [];
+  const rOpts = v => `<option value="">— طالب مواد فقط —</option>` + E.DEPT_ROLES.map(r => `<option value="${r}"${r === v ? ' selected' : ''}>${esc(E.ROLES[r])}</option>`).join('');
   const uOpts = v => S.users.map(u => `<option value="${esc(u.id)}"${u.id === v ? ' selected' : ''}>${esc(u.name)} — ${esc(E.ROLES[u.role] || u.role)}</option>`).join('');
   if (!can && !deps.length) return '';
   return `<div class="panel" style="margin-bottom:18px"><h3 style="margin-top:0">الأقسام ودورة توقيع طلب الشراء (${deps.length})</h3>
   <p class="hint" style="margin-top:0">كل طلب شراء يمشي: <b>رئيس القسم الطالب</b> يوقع ← <b>أمين المخزن</b> يأكد إن المادة مش موجودة ← <b>الموافقة النهائية</b>: مدير المشروع لين ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل، والأكثر للمدير المالي.${deps.length ? '' : ' الدورة تبدأ تلقائيًا من أول قسم تضيفه.'}</p>
-  ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td>${esc(d.name)}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
-  ${deps.length ? `<h3>الموظفين وأقسامهم</h3><p class="hint" style="margin-top:0">كل موظف يطلب باسم قسمه بس، ويشوف طلبات قسمه بس. المدير المالي ومدير المشروع والمراجع يشوفوا الكل.</p><div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الدور</th><th>القسم</th></tr></thead><tbody>${S.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(E.ROLES[u.role] || u.role)}</td><td>${can ? `<select data-udept="${esc(u.id)}"><option value="">— بدون قسم —</option>${deps.map(d => `<option value="${esc(d.code)}"${u.dept === d.code ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : esc((E.byCode(deps, u.dept) || {}).name || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>دور القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td>${esc(d.name)}</td><td>${can ? `<select data-drole="${esc(d.code)}">${rOpts(d.role || '')}</select>` : esc(d.role ? E.ROLES[d.role] : '—')}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${deps.length ? `<h3>الموظفين وأقسامهم</h3><p class="hint" style="margin-top:0">لما تحط موظف في قسم، ياخذ <b>دور القسم</b> تلقائيًا ويشوف شاشات دوره بس، ويطلب باسم قسمه ويشوف طلبات قسمه. مدير المشروع والمدير المالي والمراجع يحافظوا على أدوارهم ويشوفوا الكل.</p><div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الدور</th><th>القسم</th></tr></thead><tbody>${S.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(E.ROLES[u.role] || u.role)}</td><td>${can ? `<select data-udept="${esc(u.id)}"><option value="">— بدون قسم —</option>${deps.map(d => `<option value="${esc(d.code)}"${u.dept === d.code ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : esc((E.byCode(deps, u.dept) || {}).name || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
   <div id="depE"></div>
   ${can ? `<details style="margin-top:10px"${deps.length ? '' : ' open'}><summary style="cursor:pointer;min-height:32px;font-weight:600">+ إضافة قسم</summary>
-  <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم <small class="hint">(تلقائي)</small><input name="code" dir="ltr" readonly value="${esc(nextSeq(deps, /^DEP-(\d{2})$/, 2, 'DEP-'))}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
+  <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم <small class="hint">(تلقائي)</small><input name="code" dir="ltr" readonly value="${esc(nextSeq(deps, /^DEP-(\d{2})$/, 2, 'DEP-'))}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>دور القسم<select name="role">${rOpts('')}</select></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
   <p><button class="btn p" type="submit">إضافة القسم</button></p></form></details>` : ''}</div>`;
 }
 document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.udept) return;
   try { await exec('setUserDept', [t.dataset.udept, t.value]); save(); render(); toast('تم تحديد قسم الموظف'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
+document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.drole) return;
+  try { await exec('setDeptRole', [t.dataset.drole, t.value]); save(); render(); toast('تم تحديد دور القسم، وموظفينه أخذوا الدور'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
 document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.dhead) return;
   try { await exec('setDeptHead', [t.dataset.dhead, t.value]); save(); render(); toast('تم تغيير رئيس القسم'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
 document.addEventListener('change', e => { if (e.target.id === 'prjSel') setCP(e.target.value); });
@@ -4077,7 +4109,7 @@ async function setupAct(t, f) {
     if (f && f.id === 'prjF') { const el = f.elements; await exec('setProject', [{ project: PC(), name: el.pname.value, startDate: el.psd ? el.psd.value : undefined, endDate: el.ped ? el.ped.value : undefined }]); toast('تم حفظ بيانات المشروع'); }
     if (f && f.id === 'budF') { const el = f.elements; await exec('setBudgetLine', [{ project: PC(), wbs: el.wbs.value, cbs: el.cbs.value, amount: el.amount.value.trim() }]); toast('تم حفظ بند الميزانية'); }
     if (t && t.dataset.setup === 'lock') { await exec('lockBudget', [PC()]); toast('تم اعتماد الميزانية الأولية — يمكن بدء العمليات'); }
-    if (f && f.id === 'depF') { const el = f.elements; await exec('addDept', [{ code: el.code.value, name: el.name.value, head: el.head.value }]); save(); render(); toast('تمت إضافة القسم'); return; }
+    if (f && f.id === 'depF') { const el = f.elements; await exec('addDept', [{ code: el.code.value, name: el.name.value, role: el.role.value, head: el.head.value }]); save(); render(); toast('تمت إضافة القسم'); return; }
     if (f && f.id === 'newPrjF') { const el = f.elements; const p = await exec('addProject', [{ code: el.code.value, name: el.name.value, startDate: el.sd.value, endDate: el.ed.value }]); save(); setCP(p.code || el.code.value.trim().toUpperCase()); toast('تم إنشاء المشروع. الخطوة الجاية: عناصر WBS وبنود الميزانية.'); return; }
     save(); render();
   } catch (e) { const el = (f && f.id === 'depF' && $('#depE')) || $('#setupE') || $('#newPrjE'); if (el) { el.innerHTML = errBox(e); el.scrollIntoView({ block: 'center' }); } }
