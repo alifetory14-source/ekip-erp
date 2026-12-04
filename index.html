@@ -3096,6 +3096,7 @@ R.dash = () => {
     <div><h2>${esc(P().name)}</h2><p>${esc(P().code)} · الأرقام محسوبة من المستندات المعتمدة فقط (${allPend.length} مستند بانتظار الاعتماد غير محسوب)</p>
       <div class="nums"><div><span>الميزانية المعتمدة</span><b>${money(tb)}</b></div><div><span>المُستخدم</span><b>${money(used)}</b></div><div><span>المتاح</span><b class="avl">${money(tb - used)}</b></div><div><span>تاريخ الإنهاء التعاقدي</span><b>${esc(P().endDate)}</b>${P().endDate !== P().origEndDate ? `<span>الأصلي ${esc(P().origEndDate)}</span>` : ''}</div></div></div>
   </section>
+  ${orgPanel(true)}
   ${guidePanel()}
   <div class="kpis">
     ${kpi('po', 'var(--c1)', 'rgb(90 169 230/.14)', 'ملتزم به (أوامر شراء وعقود لم تُنفذ)', money(T('committed')))}
@@ -3656,7 +3657,7 @@ R.codes = () => {
   const sec = (title, list, cols) => `<h3>${title}</h3><div class="panel scroll"><table class="stack"><thead><tr>${cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>
     ${list.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${c[1](r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const base = [['الكود', r => `<code>${esc(r.code)}</code>`], ['الاسم', r => esc(r.name)], ['أُنشئ بواسطة', r => esc(r.createdBy ? uname(r.createdBy) : 'بيانات التأسيس')]];
-  return projectsPanel() + deptPanel() + setupPanel() + importPanel() + idefPanel() + `<div class="bar-h"><div><h2>الأكواد الموحدة والميزانيات</h2><p class="lede" style="margin:0">كل كود فريد وله صيغة ثابتة. WBS (أين في المشروع) + النشاط (أي عمل) + المورد (ماذا يُستهلك)، حسب نظام رموز ERP للشركة، ومنفصلة عن أكواد الأصناف والحسابات.</p></div>
+  return orgPanel() + projectsPanel() + deptPanel() + setupPanel() + importPanel() + idefPanel() + `<div class="bar-h"><div><h2>الأكواد الموحدة والميزانيات</h2><p class="lede" style="margin:0">كل كود فريد وله صيغة ثابتة. WBS (أين في المشروع) + النشاط (أي عمل) + المورد (ماذا يُستهلك)، حسب نظام رموز ERP للشركة، ومنفصلة عن أكواد الأصناف والحسابات.</p></div>
   ${can ? '<button class="btn p" data-new="MD">+ كود جديد</button>' : '<span class="hint">إضافة الأكواد متاحة لمدير المشروع والمدير المالي.</span>'}</div>
   ${sec('عناصر WBS — ' + esc(PC()), pWbs(), base)}
   ${sec('الأنشطة (ERP act)', S.cbs, base)}
@@ -4070,12 +4071,43 @@ function projectsPanel() {
   <p><button class="btn p" type="submit">إنشاء المشروع</button></p></form></details>` : ''}</div>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-cp]'); if (b) setCP(b.dataset.cp); });
+// ===== ترتيب المنظومة: قائمة فحص تبين شن ناقص باش كل قسم يشتغل دوره =====
+function orgChecks() {
+  const deps = S.departments || [], keep = ['pm', 'fm', 'aud'], C = [];
+  const add = (ok, title, detail, go, info) => C.push({ ok, title, detail, go, info });
+  add(deps.length > 0, 'الأقسام معرّفة', deps.length ? deps.length + ' قسم' : 'ما فيش أقسام بعد. أضف أول قسم من «الأقسام ودورة توقيع طلب الشراء».', 'dep');
+  const noRole = deps.filter(d => !d.role);
+  if (deps.length) add(!noRole.length, 'كل قسم عنده دور', noRole.length ? 'بدون دور: ' + noRole.map(d => d.name).join('، ') : 'كل الأقسام مربوطة بأدوارها', 'dep');
+  const free = S.users.filter(u => !u.dept && !keep.includes(u.role));
+  if (deps.length) add(!free.length, 'كل موظف مربوط بقسمه', free.length ? 'بدون قسم: ' + free.map(u => u.name).join('، ') : 'كل الموظفين في أقسامهم', 'dep');
+  const need = ['store', 'proc', 'acc', 'pm', 'fm'], miss = need.filter(r => !S.users.some(u => u.role === r));
+  add(!miss.length, 'كل الأدوار الأساسية موجودة', miss.length ? 'ناقص: ' + miss.map(r => E.ROLES[r]).join('، ') + '. أضف موظف لكل دور ناقص من «المستخدمون».' : 'المخزن، المشتريات، الحسابات، مدير المشروع، المدير المالي', isAdm() ? 'users' : null);
+  if (REAL && isAdm() && usersCache) {
+    const adm = usersCache.filter(u => u.is_admin && u.active && !['pm', 'fm'].includes(u.role));
+    add(!adm.length, 'صلاحية «مسؤول المنظومة» للإدارة بس', adm.length ? 'موظفين عندهم صلاحية مسؤول وهم مش إدارة: ' + adm.map(u => u.name).join('، ') + '. المسؤول يشوف كل الأقسام.' : 'تمام', 'users');
+  }
+  add(E.projLocked(S, PC()), 'ميزانية المشروع معتمدة', E.projLocked(S, PC()) ? 'معتمدة ومقفلة' : 'الميزانية لسه ما اعتُمدتش؛ المستندات ما تنقبلش قبل الاعتماد.', 'codes');
+  const noWh = S.items.filter(i => !i.wh).length;
+  if (S.items.length) add(!noWh, 'كل صنف مربوط بمخزن', noWh ? noWh + ' صنف قديم بدون مخزن. الأصناف الجديدة تاخذ مخزنها وكودها تلقائيًا.' : 'كل الأصناف مربوطة', null, true);
+  return C;
+}
+function orgPanel(compact) {
+  if (!(isAdm() || E.can(S, me, 'MD.create'))) return '';
+  if (REAL && isAdm() && !usersCache && !orgPanel.loading) { orgPanel.loading = 1; api('listUsers').then(j => { usersCache = j.ok ? j.users : []; orgPanel.loading = 0; render(); }); }
+  const all = orgChecks(), C = all.filter(c => !c.info), done = C.filter(c => c.ok).length, pct = Math.round(done / C.length * 100);
+  if (compact && done === C.length) return '';
+  const bar = `<div style="height:8px;border-radius:99px;background:rgb(127 127 127/.18);overflow:hidden;margin:8px 0 12px"><div style="height:100%;width:${pct}%;background:${pct === 100 ? 'var(--ok)' : 'linear-gradient(90deg,#ffb26b,#f07a2a)'}"></div></div>`;
+  if (compact) return `<div class="panel" style="margin:14px 0"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap"><b>ترتيب المنظومة: ${done} من ${C.length}</b><a class="btn s" href="#codes">كمّل الترتيب</a></div>${bar}<p class="hint" style="margin:0">الخطوة الجاية: ${esc(C.find(c => !c.ok).title)} — ${esc(C.find(c => !c.ok).detail)}</p></div>`;
+  return `<div class="panel" id="orgP" style="margin-bottom:18px"><h3 style="margin-top:0">ترتيب المنظومة (${done} من ${C.length})</h3>${bar}
+  <div class="scroll"><table class="stack"><tbody>${all.map(c => `<tr><td style="width:34px">${c.ok ? '<span class="chip st-approved">تمام</span>' : c.info ? '<span class="chip st-cancelled">ملاحظة</span>' : '<span class="chip st-submitted">ناقص</span>'}</td><td><b>${esc(c.title)}</b><div class="hint">${esc(c.detail)}</div></td><td>${!c.ok && c.go === 'users' ? '<a class="btn s" href="#users">افتح المستخدمين</a>' : !c.ok && c.go === 'dep' ? '<button class="btn s" type="button" data-goto="depP">روح للأقسام</button>' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-goto]'); if (!b) return; const t = document.getElementById(b.dataset.goto); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 function deptPanel() {
   const can = E.can(S, me, 'MD.create'), deps = S.departments || [];
   const rOpts = v => `<option value="">— طالب مواد فقط —</option>` + E.DEPT_ROLES.map(r => `<option value="${r}"${r === v ? ' selected' : ''}>${esc(E.ROLES[r])}</option>`).join('');
   const uOpts = v => S.users.map(u => `<option value="${esc(u.id)}"${u.id === v ? ' selected' : ''}>${esc(u.name)} — ${esc(E.ROLES[u.role] || u.role)}</option>`).join('');
   if (!can && !deps.length) return '';
-  return `<div class="panel" style="margin-bottom:18px"><h3 style="margin-top:0">الأقسام ودورة توقيع طلب الشراء (${deps.length})</h3>
+  return `<div class="panel" id="depP" style="margin-bottom:18px"><h3 style="margin-top:0">الأقسام ودورة توقيع طلب الشراء (${deps.length})</h3>
   <p class="hint" style="margin-top:0">كل طلب شراء يمشي: <b>رئيس القسم الطالب</b> يوقع ← <b>أمين المخزن</b> يأكد إن المادة مش موجودة ← <b>الموافقة النهائية</b>: مدير المشروع لين ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل، والأكثر للمدير المالي.${deps.length ? '' : ' الدورة تبدأ تلقائيًا من أول قسم تضيفه.'}</p>
   ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>دور القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td>${esc(d.name)}</td><td>${can ? `<select data-drole="${esc(d.code)}">${rOpts(d.role || '')}</select>` : esc(d.role ? E.ROLES[d.role] : '—')}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${deps.length ? `<h3>الموظفين وأقسامهم</h3><p class="hint" style="margin-top:0">لما تحط موظف في قسم، ياخذ <b>دور القسم</b> تلقائيًا ويشوف شاشات دوره بس، ويطلب باسم قسمه ويشوف طلبات قسمه. مدير المشروع والمدير المالي والمراجع يحافظوا على أدوارهم ويشوفوا الكل.</p><div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الدور</th><th>القسم</th></tr></thead><tbody>${S.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(E.ROLES[u.role] || u.role)}</td><td>${can ? `<select data-udept="${esc(u.id)}"><option value="">— بدون قسم —</option>${deps.map(d => `<option value="${esc(d.code)}"${u.dept === d.code ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : esc((E.byCode(deps, u.dept) || {}).name || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
