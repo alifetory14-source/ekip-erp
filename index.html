@@ -975,7 +975,8 @@ function createPR(S, uid, x) {
   const errs = [], project = x.project || S.projects[0].code;
   checkWbsCbs(errs, S, project, x.wbs, x.cbs);
   checkDate(errs, S, x.date);
-  const dep = S.prFlow ? byCode(S.departments || [], x.dept) : null;
+  const me = user(S, uid), own = me && me.dept && !['pm', 'fm'].includes(me.role) ? me.dept : null;
+  const dep = S.prFlow ? byCode(S.departments || [], own || x.dept) : null;
   if (S.prFlow && !dep) errs.push(E('القسم الطالب مطلوب.', 'اختر القسم اللي يطلب المواد؛ رئيسه هو اللي يوقع أولًا.'));
   else if (dep && !user(S, dep.head)) errs.push(E('القسم ' + dep.name + ' ما عندهش رئيس قسم.', 'اطلب من الإدارة تحديد رئيس القسم من شاشة الأكواد.'));
   const lines = [], seen = {};
@@ -1046,16 +1047,25 @@ function addDept(S, uid, x) {
   if (!user(S, x.head)) errs.push(E('رئيس القسم مطلوب.', 'اختر رئيس القسم من المستخدمين.'));
   check(errs);
   const rec = { code, name, head: x.head, status: 'active', createdBy: uid, createdAt: now(S) };
-  S.departments.push(rec); S.prFlow = true;
+  S.departments.push(rec); S.prFlow = true; if (!user(S, x.head).dept) user(S, x.head).dept = code;
   log(S, uid, 'إضافة قسم', code, name + ' — رئيس القسم: ' + user(S, x.head).name);
   return rec;
+}
+function setUserDept(S, uid, userId, code) {
+  needPerm(S, uid, 'MD.create');
+  const u = user(S, userId);
+  if (!u) throw new VErr([E('المستخدم غير موجود.', '')]);
+  if (code && !byCode(S.departments || [], code)) throw new VErr([E('القسم غير موجود.', 'اختر القسم من القائمة.')]);
+  const before = u.dept || '—'; if (code) u.dept = code; else delete u.dept;
+  log(S, uid, 'تغيير قسم مستخدم', u.name, before + ' ← ' + (code || '—'));
+  return u;
 }
 function setDeptHead(S, uid, code, head) {
   needPerm(S, uid, 'MD.create');
   const d = byCode(S.departments || [], code);
   if (!d) throw new VErr([E('القسم غير موجود.', '')]);
   if (!user(S, head)) throw new VErr([E('رئيس القسم مطلوب.', 'اختر من المستخدمين.')]);
-  const before = (user(S, d.head) || {}).name || '—'; d.head = head;
+  const before = (user(S, d.head) || {}).name || '—'; d.head = head; if (!user(S, head).dept) user(S, head).dept = code;
   log(S, uid, 'تغيير رئيس قسم', code, d.name + ': ' + before + ' ← ' + user(S, head).name);
   return d;
 }
@@ -2854,6 +2864,10 @@ function runTests() {
     approve(S, 'u5', b.no); eq(b.status, 'approved');
     const c = createPR(S, 't2', { dept: 'DEP-01', wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1 }] });
     reject(S, 't1', c.no, 'مش ضروري توا'); eq(c.status, 'rejected');
+    addDept(S, 'u5', { code: 'DEP-02', name: 'الكهرباء', head: 'u1' });
+    setUserDept(S, 'u5', 't2', 'DEP-01');
+    eq(createPR(S, 't2', { dept: 'DEP-02', wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1 }] }).dept, 'DEP-01', 'الموظف يطلب باسم قسمه فقط');
+    rejects(() => setUserDept(S, 't2', 't2', 'DEP-02'), 'صلاحية');
   });
   T('تعدد المشاريع', 'مشروع جديد بميزانية مستقلة: يُقفل وحده، ومستنداته مربوطة به، والمشروع الأول ما يتأثرش', () => {
     const S = fresh();
@@ -2883,7 +2897,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  createPR, estPrice, signPR, prSigner, addDept, setDeptHead, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -2990,13 +3004,24 @@ const ADMIN_V = ['users', 'look'], isAdm = () => !!(REAL && member && member.is_
 const ROLE_V = {
   site: ['dash', 'inbox', 'pr', 'grn', 'iss', 'stock', 'cl'],
   proc: ['dash', 'inbox', 'pr', 'po', 'grn', 'stock', 'ctr', 'inv'],
-  store: ['dash', 'inbox', 'po', 'grn', 'iss', 'trf', 'ob', 'stock'],
-  acc: ['dash', 'inbox', 'po', 'grn', 'inv', 'pay', 'exp', 'hx', 'mj', 'acct', 'rec', 'cl', 'stock', 'trf'],
+  store: ['dash', 'inbox', 'pr', 'po', 'grn', 'iss', 'trf', 'ob', 'stock'],
+  acc: ['dash', 'inbox', 'pr', 'po', 'grn', 'inv', 'pay', 'exp', 'hx', 'mj', 'acct', 'rec', 'cl', 'stock', 'trf'],
   tech: ['dash', 'inbox', 'hx', 'ctr', 'cl', 'co', 'codes', 'stock', 'pr'],
   plan: ['dash', 'pr', 'po', 'stock', 'ctr', 'cl', 'co', 'codes'],
   viewer: ['dash', 'stock', 'ctr', 'cl', 'acct']
 };
 const myRole = () => S ? (E.user(S, me) || {}).role : null;
+// كل قسم يشوف طلباته بس؛ الإدارة والمالية والمراجعة يشوفوا الكل؛ المخزن والمشتريات يشوفوا اللي يخص دورهم
+const myDept = () => { const u = S && E.user(S, me); return u && u.dept && !['pm', 'fm'].includes(u.role) ? u.dept : null; };
+function seeDoc(d) {
+  if (d.type !== 'PR' || !S.prFlow || isAdm()) return true;
+  const u = E.user(S, me) || {}, r = u.role;
+  if (['pm', 'fm', 'aud'].includes(r) || !u.dept && !['site', 'tech', 'plan', 'acc'].includes(r)) return true;
+  if (d.createdBy === me || (u.dept && d.dept === u.dept) || E.prSigner(S, d, me)) return true;
+  if (r === 'store' && (d.signs || []).some(x => x.by === me)) return true;
+  if (r === 'proc' && d.status === 'approved') return true;
+  return false;
+}
 const allowedV = h => { if (ADMIN_V.includes(h)) return isAdm(); if (isAdm()) return true; const l = ROLE_V[myRole()]; return !l || l.includes(h); };
 const view = () => { const h = location.hash.slice(1); return VIEWS.some(v => v[0] === h) && allowedV(h) ? h : 'dash'; };
 
@@ -3027,7 +3052,7 @@ const R = {};
 R.dash = () => {
   const rows = E.budgetReport(S).filter(r => r.project === PC()), T = k => rows.reduce((s, r) => s + r[k], 0);
   const tb = T('budget'), used = T('used'), pct = tb ? used / tb * 100 : 0;
-  const pending = E.pendingFor(S, me), allPend = Object.values(S.docs).flat().filter(d => d.status === 'submitted');
+  const pending = E.pendingFor(S, me), allPend = Object.values(S.docs).flat().filter(seeDoc).filter(d => d.status === 'submitted');
   const alerts = [];
   S.docs.PO.filter(p => p.status === 'submitted' && p.warnings.length).forEach(p => p.warnings.forEach(w => alerts.push(`<b>تنبيه المساعد</b> على ${lnk(p.no)}: ${esc(w)} <small class="hint">للمراجعة فقط</small>`)));
   rows.filter(r => r.budget && r.used / r.budget > .8).forEach(r => alerts.push(`بند ${esc(r.wbs)} / ${esc(r.cbs)} استهلك ${Math.round(r.used / r.budget * 100)}٪ من ميزانيته`));
@@ -3475,7 +3500,7 @@ function table(list, cols) {
   <tbody>${list.map(d => `<tr>${cols.map(c => `<td class="${COLS[c][2] || ''}">${COLS[c][1](d)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 function docView(t, title, lede, cols) {
-  const list = (S.docs[t] || []).filter(inP).slice().reverse(), canC = E.can(S, me, t + '.create');
+  const list = (S.docs[t] || []).filter(inP).filter(seeDoc).slice().reverse(), canC = E.can(S, me, t + '.create');
   return `<div class="bar-h"><div><h2>${title}</h2><p class="lede" style="margin:0">${lede}</p></div>
   ${canC ? `<button class="btn p" data-new="${t}">+ ${lang === 'en' ? 'New ' + tr(E.DOC[t]).toLowerCase() : E.DOC[t] + ' جديد'}</button>` : `<span class="hint">الإنشاء متاح لـ: ${E.PERM[t + '.create'].map(r => E.ROLES[r]).join('، ')}. ${REAL ? 'ادخل بحساب عنده هذي الصلاحية.' : 'بدّل المستخدم من الأعلى.'}</span>`}</div>
   ${list.length ? table(list, cols) : '<div class="panel hint">لا توجد مستندات بعد.</div>'}
@@ -3499,7 +3524,7 @@ R.hx = () => {
   ${REAL && E.can(S, me, 'DOC.attach') ? `<div class="panel" style="margin-bottom:18px"><h3 style="margin-top:0">رفع المستندات بالجملة</h3><p class="hint">اختر ملفات PDF بالأسماء القياسية (مثل 261104 STAD-LP-2611-006 Tomatoes.pdf). كل ملف يُرفق آليًا بالسطور اللي عليها نفس اسم الملف.</p><input type="file" id="bulkF" multiple accept="application/pdf,image/*"> <span class="hint" id="bulkS"></span></div>` : ''}` + rest;
 };
 function docSection(t, title, cols) {
-  const list = (S.docs[t] || []).filter(inP).slice().reverse(), canC = E.can(S, me, t + '.create');
+  const list = (S.docs[t] || []).filter(inP).filter(seeDoc).slice().reverse(), canC = E.can(S, me, t + '.create');
   return `<div class="bar-h" style="margin-top:26px"><h3 style="margin:0">${title}</h3>
   ${canC ? `<button class="btn p s" data-new="${t}">+ ${lang === 'en' ? 'New ' + tr(E.DOC[t]).toLowerCase() : E.DOC[t] + ' جديد'}</button>` : `<span class="hint">الإنشاء متاح لـ: ${E.PERM[t + '.create'].map(r => E.ROLES[r]).join('، ')}. ${REAL ? 'ادخل بحساب عنده هذي الصلاحية.' : 'بدّل المستخدم من الأعلى.'}</span>`}</div>
   ${list.length ? table(list, cols) : '<div class="panel hint">لا توجد مستندات بعد.</div>'}`;
@@ -3844,7 +3869,7 @@ const FORMS = {
     <label>المورد / المستفيد<input name="supplier"></label><label>المبلغ (د.ل)<input name="amount" inputmode="decimal"></label>
     <label>المصدر<select name="source">${E.HX_SOURCES.map(s => `<option>${s}</option>`).join('')}</select></label><label>طريقة الدفع<select name="pay"><option value="cash">نقدًا</option><option value="bank">حوالة مصرفية</option></select></label>
     <label style="grid-column:span 2">اسم ملف المستند (للرفع بالجملة)<input name="file" dir="ltr"></label>${hxCodeFields()}</div>`,
-  PR: () => `<p class="hint" style="margin-top:0">اختار الصنف أولاً، ويتعبى WBS والنشاط تلقائيًا حسبه.</p><div class="f">${S.prFlow ? `<label>القسم الطالب<select name="dept">${(S.departments || []).filter(d => d.status !== 'inactive').map(d => `<option value="${esc(d.code)}"${d.head === me ? ' selected' : ''}>${esc(d.name)} — رئيسه: ${esc(uname(d.head))}</option>`).join('')}</select></label>` : ''}${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}${dateIn()}<label>ملاحظات<input name="note"></label></div><p class="hint" id="idefH"></p><p class="hint" id="avl"></p>
+  PR: () => `<p class="hint" style="margin-top:0">اختار الصنف أولاً، ويتعبى WBS والنشاط تلقائيًا حسبه.</p><div class="f">${S.prFlow ? `<label>القسم الطالب<select name="dept">${(S.departments || []).filter(d => d.status !== 'inactive' && (!myDept() || d.code === myDept())).map(d => `<option value="${esc(d.code)}"${d.head === me || d.code === myDept() ? ' selected' : ''}>${esc(d.name)} — رئيسه: ${esc(uname(d.head))}</option>`).join('')}</select></label>` : ''}${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}${dateIn()}<label>ملاحظات<input name="note"></label></div><p class="hint" id="idefH"></p><p class="hint" id="avl"></p>
     <div id="lines">${itemLine('PR')}</div><p><button type="button" class="btn s" data-addline="PR">+ إضافة صنف</button> <span class="hint" id="ltot"></span></p>`,
   PO: () => { const prs = S.docs.PR.filter(inP).filter(p => p.status === 'approved' && p.lines.some((l, i) => E.orderedQty(S, p.no, i) < l.qty));
     if (!prs.length) return '<p class="hint">لا توجد طلبات شراء معتمدة بكميات متبقية.</p>';
@@ -4023,11 +4048,14 @@ function deptPanel() {
   return `<div class="panel" style="margin-bottom:18px"><h3 style="margin-top:0">الأقسام ودورة توقيع طلب الشراء (${deps.length})</h3>
   <p class="hint" style="margin-top:0">كل طلب شراء يمشي: <b>رئيس القسم الطالب</b> يوقع ← <b>أمين المخزن</b> يأكد إن المادة مش موجودة ← <b>الموافقة النهائية</b>: مدير المشروع لين ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل، والأكثر للمدير المالي.${deps.length ? '' : ' الدورة تبدأ تلقائيًا من أول قسم تضيفه.'}</p>
   ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td>${esc(d.name)}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${deps.length ? `<h3>الموظفين وأقسامهم</h3><p class="hint" style="margin-top:0">كل موظف يطلب باسم قسمه بس، ويشوف طلبات قسمه بس. المدير المالي ومدير المشروع والمراجع يشوفوا الكل.</p><div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الدور</th><th>القسم</th></tr></thead><tbody>${S.users.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(E.ROLES[u.role] || u.role)}</td><td>${can ? `<select data-udept="${esc(u.id)}"><option value="">— بدون قسم —</option>${deps.map(d => `<option value="${esc(d.code)}"${u.dept === d.code ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : esc((E.byCode(deps, u.dept) || {}).name || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
   <div id="depE"></div>
   ${can ? `<details style="margin-top:10px"${deps.length ? '' : ' open'}><summary style="cursor:pointer;min-height:32px;font-weight:600">+ إضافة قسم</summary>
   <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم <small class="hint">(تلقائي)</small><input name="code" dir="ltr" readonly value="${esc(nextSeq(deps, /^DEP-(\d{2})$/, 2, 'DEP-'))}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
   <p><button class="btn p" type="submit">إضافة القسم</button></p></form></details>` : ''}</div>`;
 }
+document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.udept) return;
+  try { await exec('setUserDept', [t.dataset.udept, t.value]); save(); render(); toast('تم تحديد قسم الموظف'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
 document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.dhead) return;
   try { await exec('setDeptHead', [t.dataset.dhead, t.value]); save(); render(); toast('تم تغيير رئيس القسم'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
 document.addEventListener('change', e => { if (e.target.id === 'prjSel') setCP(e.target.value); });
