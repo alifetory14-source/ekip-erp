@@ -776,7 +776,28 @@ const user = (S, id) => S.users.find(u => u.id === id);
 const docOf = (S, no) => { const t = String(no || '').split('-')[0]; return (S.docs[t] || []).find(d => d.no === no); };
 const itemName = (S, c) => (byCode(S.items, c) || {}).name || c;
 
-function can(S, uid, perm) { const u = user(S, uid); return !!u && (PERM[perm] || []).includes(u.role); }
+// الموظف الواحد يقدر يمسك أكثر من دور تشغيلي (مخازن، مشتريات، محاسبة…)، لكن ما يعتمدش أبدًا مستند أنشأه بنفسه
+const EXTRA_OK = ['site', 'tech', 'plan', 'store', 'proc', 'acc', 'fleet'];
+const rolesOf = u => u ? [u.role].concat((u.extra || []).filter(r => r !== u.role)) : [];
+function can(S, uid, perm) { const u = user(S, uid); return !!u && rolesOf(u).some(r => (PERM[perm] || []).includes(r)); }
+// بديل المدير المالي: لو المستند أنشأه المدير المالي نفسه (لأنه ماسك دور تشغيلي)، يعتمده مدير المشروع
+function canApprove(S, uid, d) {
+  if (can(S, uid, d.type + '.approve')) return true;
+  const u = user(S, uid), c = user(S, d.createdBy), P = PERM[d.type + '.approve'] || [];
+  return !!(u && c && u.role === 'pm' && c.role === 'fm' && P.includes('fm') && !P.includes('pm'));
+}
+function setUserExtra(S, uid, userId, roles) {
+  needPerm(S, uid, 'MD.create');
+  const u = user(S, userId), errs = [];
+  if (!u) throw new VErr([E('المستخدم غير موجود.', '')]);
+  const list = [...new Set((Array.isArray(roles) ? roles : []).map(String))].filter(r => r !== u.role);
+  list.forEach(r => { if (!EXTRA_OK.includes(r)) errs.push(E('الدور «' + (ROLES[r] || r) + '» ما ينفعش يكون دور إضافي.', 'الأدوار الإضافية تشغيلية بس: ' + EXTRA_OK.map(x => ROLES[x]).join('، ') + '. أدوار الاعتماد والمراجعة تبقى منفصلة.')); });
+  check(errs);
+  const before = (u.extra || []).map(r => ROLES[r]).join('، ') || '—';
+  if (list.length) u.extra = list.sort((a, b) => EXTRA_OK.indexOf(a) - EXTRA_OK.indexOf(b)); else delete u.extra;
+  log(S, uid, 'أدوار إضافية لمستخدم', u.name, before + ' ← ' + ((u.extra || []).map(r => ROLES[r]).join('، ') || '—'));
+  return u;
+}
 function needPerm(S, uid, perm) {
   if (!user(S, uid)) throw new VErr([E('مستخدم غير معروف.', 'سجّل الدخول بمستخدم صحيح.')]);
   if (!can(S, uid, perm)) {
@@ -1365,7 +1386,7 @@ function createEXP(S, uid, x) {
 function approve(S, uid, no) {
   const d = docOf(S, no);
   if (!d) throw new VErr([E('المستند غير موجود.', '')]);
-  needPerm(S, uid, d.type + '.approve');
+  if (!canApprove(S, uid, d)) needPerm(S, uid, d.type + '.approve');
   if (d.status !== 'submitted') throw new VErr([E('لا يمكن اعتماد مستند حالته "' + STATUS[d.status] + '".', 'الاعتماد فقط للمستندات بانتظار الاعتماد.')]);
   if (d.createdBy === uid) throw new VErr([E('لا يجوز اعتماد مستند أنشأته بنفسك (فصل المهام).', 'يجب أن يعتمده مستخدم مخول آخر.')]);
   const u = user(S, uid), lim = (LIMITS[d.type + '.approve'] || {})[u.role];
@@ -1474,7 +1495,7 @@ function needReason(reason) {
 }
 function reject(S, uid, no, reason) {
   const d = docOf(S, no);
-  if (!(d && d.type === 'PR' && d.stage && d.stage !== 'final' && prSigner(S, d, uid))) needPerm(S, uid, d.type + '.approve');
+  if (!(d && d.type === 'PR' && d.stage && d.stage !== 'final' && prSigner(S, d, uid)) && !(d && canApprove(S, uid, d))) needPerm(S, uid, d.type + '.approve');
   if (d.status !== 'submitted') throw new VErr([E('لا يمكن رفض مستند حالته "' + STATUS[d.status] + '".', '')]);
   if (d.createdBy === uid) throw new VErr([E('لا يجوز رفض أو اعتماد مستند أنشأته بنفسك.', '')]);
   needReason(reason);
@@ -2431,7 +2452,7 @@ function pendingFor(S, uid) {
   Object.keys(S.docs).forEach(t => S.docs[t].forEach(d => {
     if (t === 'PR' && d.stage && d.stage !== 'final') { if (prSigner(S, d, uid)) out.push(d); return; }
     const lim = t === 'PR' && d.stage === 'final' && u.role === 'pm' ? PR_PM_LIMIT : (LIMITS[t + '.approve'] || {})[u.role];
-    if (d.status === 'submitted' && can(S, uid, t + '.approve') && d.createdBy !== uid && !(lim !== undefined && d.total > lim)) out.push(d);
+    if (d.status === 'submitted' && canApprove(S, uid, d) && d.createdBy !== uid && !(lim !== undefined && d.total > lim)) out.push(d);
   }));
   return out;
 }
@@ -3039,6 +3060,29 @@ function runTests() {
     const r = fleetReport(S).find(x => x.code === 'EQ-001'); eq(r.hours, 8); eq(r.faults, 1); eq(r.openMnt, null);
     allOk(S);
   });
+  T('أكثر من دور لنفس الموظف', 'المدير المالي يمسك المخازن والمشتريات والمحاسبة، وينشئ مستنداتها، لكن ما يعتمدش شي أنشأه؛ مستنداته اللي اعتمادها للمدير المالي بس يعتمدها مدير المشروع', () => {
+    const S = fresh();
+    rejects(() => createGRN(S, 'u5', { po: 'X', date: '2026-11-01', lines: [] }), 'صلاحية');
+    rejects(() => setUserExtra(S, 'u1', 'u5', ['store']), 'صلاحية');
+    rejects(() => setUserExtra(S, 'u5', 'u5', ['store', 'aud']), 'ما ينفعش');
+    rejects(() => setUserExtra(S, 'u5', 'u5', ['pm']), 'ما ينفعش');
+    setUserExtra(S, 'u5', 'u5', ['acc', 'store', 'proc', 'fm']);
+    eq(user(S, 'u5').extra.join(','), 'store,proc,acc', 'الدور الأساسي ما يتكررش');
+    eq(can(S, 'u5', 'MJ.create'), true); eq(can(S, 'u5', 'GRN.create'), true); eq(can(S, 'u5', 'MJ.approve'), true);
+    const mj = createMJ(S, 'u5', { date: '2026-11-02', memo: 'قيد تجربة', lines: [{ acc: '3110', cr: 100 }, { acc: '1110', dr: 100 }] });
+    rejects(() => approve(S, 'u5', mj.no), 'بنفسك');
+    eq(pendingFor(S, 'u5').some(d => d.no === mj.no), false, 'ما يظهرش في صندوقه');
+    eq(pendingFor(S, 'u4').some(d => d.no === mj.no), true, 'يظهر لمدير المشروع');
+    approve(S, 'u4', mj.no); eq(mj.status, 'approved');
+    const mj2 = createMJ(S, 'u5', { date: '2026-11-02', memo: 'قيد ثاني', lines: [{ acc: '3110', cr: 50 }, { acc: '1110', dr: 50 }] });
+    rejects(() => approve(S, 'u1', mj2.no), 'صلاحية');
+    reject(S, 'u4', mj2.no, 'الحساب غلط'); eq(mj2.status, 'rejected');
+    S.users.push({ id: 'a1', name: 'محاسب', role: 'acc' });
+    const mj4 = createMJ(S, 'a1', { date: '2026-11-02', memo: 'قيد المحاسب', lines: [{ acc: '3110', cr: 10 }, { acc: '1110', dr: 10 }] });
+    rejects(() => approve(S, 'u4', mj4.no), 'صلاحية'); approve(S, 'u5', mj4.no);
+    setUserExtra(S, 'u5', 'u5', []); eq(user(S, 'u5').extra, undefined); eq(can(S, 'u5', 'MJ.create'), false);
+    allOk(S);
+  });
   T('تعبئة المياه والنافطة', 'كل نقلة بإيصال ما يتكررش ولا تتجاوز سعة الخزان، وتتسوى آخر الشهر بقيد واحد من خزينة الموقع، ولو انرفض القيد ترجع التعبئات مفتوحة', () => {
     const S = fresh();
     S.users.push({ id: 'f1', name: 'مسؤول الحركة', role: 'fleet' });
@@ -3123,7 +3167,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  addEquipment, updateEquipment, createEQL, createMNT, createFIL, settleFills, filOpen, FIL_KINDS, fleetReport, openMNT, EQ_KINDS, MNT_KINDS, createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  addEquipment, updateEquipment, createEQL, createMNT, createFIL, settleFills, filOpen, FIL_KINDS, fleetReport, openMNT, EQ_KINDS, MNT_KINDS, createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setUserExtra, rolesOf, canApprove, EXTRA_OK, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -3654,7 +3698,7 @@ function seeDoc(d) {
   if (r === 'proc' && d.status === 'approved') return true;
   return false;
 }
-const allowedV = h => { if (h === 'hr') return REAL ? !!HR.level : true; if (ADMIN_V.includes(h)) return isAdm(); if (isAdm()) return true; const l = ROLE_V[myRole()]; return !l || l.includes(h); };
+const allowedV = h => { if (h === 'hr') return REAL ? !!HR.level : true; if (ADMIN_V.includes(h)) return isAdm(); if (isAdm()) return true; const rs = E.rolesOf(E.user(S, me)); if (!rs.length || rs.some(r => !ROLE_V[r])) return true; return rs.some(r => ROLE_V[r].includes(h)); };
 const view = () => { const h = location.hash.slice(1); return VIEWS.some(v => v[0] === h) && allowedV(h) ? h : 'dash'; };
 
 const IC = {
@@ -3681,7 +3725,7 @@ function renderTop() {
   const ps = $('#prjSel'); if (ps) { const act = S.projects.filter(p => p.status === 'active'); ps.hidden = act.length < 2; ps.innerHTML = act.map(p => `<option value="${esc(p.code)}"${p.code === PC() ? ' selected' : ''}>${esc(p.code)} · ${esc(p.name)}</option>`).join(''); }
   const n = E.pendingFor(S, me).length, v = view();
   let g = '';
-  if (REAL && member) $('.who').innerHTML = `<div style="display:flex;gap:10px;align-items:center"><span class="dot" style="flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#f58a3d,#c9501a);font-weight:700">${esc(tr(member.name).replace(/^(م\.|أ\.|Eng\.)\s*/, '').slice(0, 1))}</span><div style="min-width:0"><b style="display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(member.name)}</b><label style="display:block">${esc(E.ROLES[(E.user(S, me) || member).role] || '')}${member.is_admin ? ' · مسؤول المنظومة' : ''}</label>${(() => { const u = E.user(S, me) || {}, d = u.dept && E.byCode(S.departments || [], u.dept); return d ? `<label style="display:flex;gap:6px;align-items:center;margin-top:4px">${deptIc(d, 14)}${esc(d.name)}</label>` : ''; })()}</div></div><button class="btn s" type="button" id="logout">تسجيل الخروج</button>`;
+  if (REAL && member) $('.who').innerHTML = `<div style="display:flex;gap:10px;align-items:center"><span class="dot" style="flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,#f58a3d,#c9501a);font-weight:700">${esc(tr(member.name).replace(/^(م\.|أ\.|Eng\.)\s*/, '').slice(0, 1))}</span><div style="min-width:0"><b style="display:block;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(member.name)}</b><label style="display:block">${esc(E.ROLES[(E.user(S, me) || member).role] || '')}${member.is_admin ? ' · مسؤول المنظومة' : ''}${((E.user(S, me) || {}).extra || []).length ? `<br><small>+ ${esc(E.user(S, me).extra.map(r => E.ROLES[r]).join('، '))}</small>` : ''}</label>${(() => { const u = E.user(S, me) || {}, d = u.dept && E.byCode(S.departments || [], u.dept); return d ? `<label style="display:flex;gap:6px;align-items:center;margin-top:4px">${deptIc(d, 14)}${esc(d.name)}</label>` : ''; })()}</div></div><button class="btn s" type="button" id="logout">تسجيل الخروج</button>`;
   $('#nav').innerHTML = VIEWS.filter(v => allowedV(v[0])).map(([k, t, grp]) => (grp !== g ? `<div class="ng">${(g = grp)}</div>` : '') + `<a href="#${k}"${k === v ? ' aria-current="page"' : ''}>${icon(k)}<span>${t}</span>${k === 'inbox' && n ? `<span class="b">${n}</span>` : ''}</a>`).join('');
   $('#closed').textContent = S.closedThrough ? 'الفترة مقفلة حتى ' + S.closedThrough : 'الفترة مفتوحة';
   const vv = VIEWS.find(x => x[0] === v); $('#vt').textContent = vv[1]; $('#vg').textContent = vv[2];
@@ -5051,6 +5095,16 @@ function orgPanel(compact) {
   <div class="scroll"><table class="stack"><tbody>${all.map(c => `<tr><td style="width:34px">${c.ok ? '<span class="chip st-approved">تمام</span>' : c.info ? '<span class="chip st-cancelled">ملاحظة</span>' : '<span class="chip st-submitted">ناقص</span>'}</td><td><b>${esc(c.title)}</b><div class="hint">${esc(c.detail)}</div></td><td>${!c.ok && c.go === 'users' ? '<a class="btn s" href="#users">افتح المستخدمين</a>' : !c.ok && c.go === 'dep' ? '<button class="btn s" type="button" data-goto="depP">روح للأقسام</button>' : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-goto]'); if (!b) return; const t = document.getElementById(b.dataset.goto); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+function extraPanel() {
+  const ok = E.can(S, me, 'MD.create');
+  if (!ok && !S.users.some(u => (u.extra || []).length)) return '';
+  return `<h3 id="extraP">أكثر من دور لنفس الموظف</h3><p class="hint" style="margin-top:0">لو موظف ماسك أكثر من شغل (مثلاً مخازن ومشتريات ومحاسبة)، علّم أدواره الإضافية هنا. يقدر ينشئ مستندات كل دور، لكن <b>ما يعتمدش أبدًا مستند أنشأه بنفسه</b>. ولو المدير المالي نفسه أنشأ مستند اعتماده للمدير المالي بس (فاتورة، دفعة، قيد…)، يعتمده مدير المشروع.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الدور الأساسي</th><th>أدوار إضافية</th></tr></thead><tbody>${S.users.map(u => `<tr><td><span style="display:inline-flex;gap:8px;align-items:center">${roleIc(u.role)}${esc(u.name)}</span></td><td>${esc(E.ROLES[u.role] || u.role)}</td>
+  <td>${ok ? E.EXTRA_OK.filter(r => r !== u.role).map(r => `<label style="display:inline-flex;gap:4px;align-items:center;margin:2px 8px 2px 0;font-weight:400"><input type="checkbox" data-uextra="${esc(u.id)}" value="${r}"${(u.extra || []).includes(r) ? ' checked' : ''}>${esc(E.ROLES[r])}</label>`).join('') : esc((u.extra || []).map(r => E.ROLES[r]).join('، ') || '—')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.uextra) return;
+  const id = t.dataset.uextra, roles = [...document.querySelectorAll(`[data-uextra="${id}"]`)].filter(x => x.checked).map(x => x.value);
+  try { await exec('setUserExtra', [id, roles]); save(); render(); toast('تم حفظ الأدوار'); } catch (er) { toast(er.message); render(); } });
 function deptTiles() {
   const deps = S.departments || [], u = E.user(S, me) || {}, all = isAdm() || ['pm', 'fm', 'aud'].includes(u.role);
   const list = all ? deps : deps.filter(d => d.code === u.dept);
@@ -5068,6 +5122,7 @@ function deptPanel() {
   <p class="hint" style="margin-top:0">كل طلب شراء يمشي: <b>رئيس القسم الطالب</b> يوقع ← <b>أمين المخزن</b> يأكد إن المادة مش موجودة ← <b>الموافقة النهائية</b>: مدير المشروع لين ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل، والأكثر للمدير المالي.${deps.length ? '' : ' الدورة تبدأ تلقائيًا من أول قسم تضيفه.'}</p>
   ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>دور القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td><span style="display:inline-flex;gap:8px;align-items:center">${deptIc(d)}${esc(d.name)}</span></td><td>${can ? `<select data-drole="${esc(d.code)}">${rOpts(d.role || '')}</select>` : esc(d.role ? E.ROLES[d.role] : '—')}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${deps.length ? `<h3>الموظفين وأقسامهم</h3><p class="hint" style="margin-top:0">لما تحط موظف في قسم، ياخذ <b>دور القسم</b> تلقائيًا ويشوف شاشات دوره بس، ويطلب باسم قسمه ويشوف طلبات قسمه. مدير المشروع والمدير المالي والمراجع يحافظوا على أدوارهم ويشوفوا الكل.</p><div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الدور</th><th>القسم</th></tr></thead><tbody>${S.users.map(u => `<tr><td><span style="display:inline-flex;gap:8px;align-items:center">${roleIc(u.role)}${esc(u.name)}</span></td><td>${esc(E.ROLES[u.role] || u.role)}</td><td>${can ? `<select data-udept="${esc(u.id)}"><option value="">— بدون قسم —</option>${deps.map(d => `<option value="${esc(d.code)}"${u.dept === d.code ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` : esc((E.byCode(deps, u.dept) || {}).name || '—')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${extraPanel()}
   <div id="depE"></div>
   ${can ? `<details style="margin-top:10px"${deps.length ? '' : ' open'}><summary style="cursor:pointer;min-height:32px;font-weight:600">+ إضافة قسم</summary>
   <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم <small class="hint">(تلقائي)</small><input name="code" dir="ltr" readonly value="${esc(nextSeq(deps, /^DEP-(\d{2})$/, 2, 'DEP-'))}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>دور القسم<select name="role">${rOpts('')}</select></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
