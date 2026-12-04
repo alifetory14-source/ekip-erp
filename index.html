@@ -963,6 +963,13 @@ function createTRF(S, uid, x) {
 }
 
 // ===== طلب الشراء =====
+// السعر التقديري لطلب الشراء: آخر سعر شراء معتمد للصنف، وإلا السعر المرجعي، وإلا صفر
+function estPrice(S, code) {
+  const pos = S.docs.PO.filter(d => d.status === 'approved' && d.lines.some(l => l.item === code)).sort((a, b) => (a.date + a.no) < (b.date + b.no) ? 1 : -1);
+  if (pos.length) return pos[0].lines.find(l => l.item === code).price;
+  const it = byCode(S.items, code);
+  return it && it.refPrice > 0 ? it.refPrice : 0;
+}
 function createPR(S, uid, x) {
   needPerm(S, uid, 'PR.create');
   const errs = [], project = x.project || S.projects[0].code;
@@ -976,18 +983,20 @@ function createPR(S, uid, x) {
     if (it.status !== 'active') errs.push(E(lb + ': الصنف موقوف.', 'اختر صنفًا نشطًا.'));
     if (seen[l.item]) errs.push(E(lb + ': الصنف ' + it.name + ' مكرر في نفس الطلب.', 'اجمع الكميات في بند واحد.'));
     seen[l.item] = 1;
-    checkQty(errs, l.qty, lb); checkPrice(errs, l.price, lb);
+    checkQty(errs, l.qty, lb);
     if (!it.unit && !UNITS.includes(l.unit)) errs.push(E(lb + ': وحدة القياس مطلوبة لهذا الصنف (أول استخدام).', 'اختر الوحدة من القائمة؛ تُحفظ للصنف بعد ذلك.'));
     if (it.unit && l.unit && l.unit !== it.unit) errs.push(E(lb + ': وحدة القياس (' + l.unit + ') لا تطابق وحدة الصنف (' + it.unit + ').', 'استخدم وحدة الصنف المعتمدة: ' + it.unit + '.'));
-    lines.push({ item: it.code, unit: it.unit || l.unit, qty: rq(l.qty), price: toM(l.price) });
+    lines.push({ item: it.code, unit: it.unit || l.unit, qty: rq(l.qty), price: estPrice(S, it.code) });
   });
   check(errs);
   lines.forEach(l => l.value = lineVal(l.qty, l.price));
-  const total = lines.reduce((s, l) => s + l.value, 0);
+  const total = lines.reduce((s, l) => s + l.value, 0), warnings = [];
+  const noEst = lines.filter(l => !l.price).map(l => itemName(S, l.item));
+  if (noEst.length) warnings.push('لا يوجد سعر تقديري لـ: ' + noEst.join('، ') + '. فحص الميزانية لهذه الأصناف يتم عند أمر الشراء.');
   budgetCheck(errs, S, project, x.wbs, x.cbs, total, 'إجمالي الطلب التقديري');
   check(errs);
   lines.forEach(l => { const it = byCode(S.items, l.item); if (!it.unit) { it.unit = l.unit; log(S, uid, 'تحديد وحدة صنف', it.code, it.name + ': ' + l.unit); } });
-  return newDoc(S, uid, 'PR', { project, wbs: x.wbs, cbs: x.cbs, date: x.date, note: x.note || '', lines, total });
+  return newDoc(S, uid, 'PR', { project, wbs: x.wbs, cbs: x.cbs, date: x.date, note: x.note || '', lines, total, warnings });
 }
 
 // ===== أمر الشراء =====
@@ -2003,7 +2012,7 @@ function importCore(S, uid, d) {
   stores.forEach(s => { const w = byCode(S.warehouses, s.code); if (w) w.name = s.name; else S.warehouses.push(Object.assign({ code: s.code, name: s.name, status: 'active' }, tag)); });
   if (stores.length) { const keep = new Set(stores.map(s => s.code)); S.warehouses = S.warehouses.filter(w => keep.has(w.code) || Object.values(S.stock).length && Object.keys(S.stock).some(k => k.startsWith(w.code + '|'))); }
   let newItems = 0;
-  items.forEach(it => { if (!byCode(S.items, it.code)) { S.items.push(Object.assign({ code: it.code, name: it.name, unit: it.unit, refPrice: 0, status: 'active' }, it.res ? { res: it.res } : {}, tag)); newItems++; } });
+  items.forEach(it => { if (!byCode(S.items, it.code)) { const wm = /^(WH-\d{2})-/.exec(it.code), wh = wm && byCode(S.warehouses, wm[1]) ? { wh: wm[1] } : {}; S.items.push(Object.assign({ code: it.code, name: it.name, unit: it.unit, refPrice: 0, status: 'active' }, it.res ? { res: it.res } : {}, wh, tag)); newItems++; } });
   log(S, uid, 'استيراد أكواد', id, 'WBS ' + wbs.length + ' · أنشطة ' + acts.length + ' · موارد ERP ' + res.length + ' · مخازن ' + stores.length + ' · أصناف جديدة ' + newItems);
   // المستندات (بانتظار الاعتماد)
   const created = [];
@@ -2056,6 +2065,7 @@ function addMaster(S, uid, kind, x) {
     const res = String(x.res || '').trim();
     if (res && !(S.erpRes || []).some(r => r.code === res)) errs.push(E('رمز المورد ERP ' + res + ' غير موجود في قائمة الرموز.', 'اتركه فارغًا واطلب الرمز من المكتب الفني.'));
     if (res) rec.res = res;
+    if (x.wh) { const w = byCode(S.warehouses, x.wh); if (!w || w.status !== 'active') errs.push(E('المخزن ' + x.wh + ' غير موجود.', 'اختر المخزن من القائمة.')); else rec.wh = w.code; }
   }
   if (kind === 'warehouse' && x.project) {
     if (!byCode(S.projects, x.project)) errs.push(E('المشروع غير موجود.', 'اختر المشروع من القائمة.')); else rec.project = x.project;
@@ -2740,6 +2750,20 @@ function runTests() {
     const t3 = createTRF(S, 'u3', { from: 'WH-01', to: 'WH-02', date: '2026-11-07', lines: [{ item: 'MAT-CEM-001', qty: 1 }] });
     eq(cancel(S, 'u5', t3.no, 'لم يعد مطلوبًا').status, 'cancelled');
   });
+  T('السعر التقديري', 'طلب الشراء بدون سعر: السعر من آخر أمر شراء معتمد، وإلا المرجعي، وإلا صفر مع تنبيه؛ والصنف يُربط بمخزن', () => {
+    const S = fresh();
+    const a = createPR(S, 'u1', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 10, price: 999999 }] });
+    eq(a.lines[0].price, byCode(S.items, 'MAT-CEM-001').refPrice, 'من السعر المرجعي ويتجاهل سعر المستخدم');
+    approve(S, 'u4', a.no);
+    const po = createPO(S, 'u2', { pr: a.no, supplier: S.suppliers[0].code, date: '2026-11-02', lines: [{ prLine: 0, qty: 10, price: 450 }] }); approve(S, 'u4', po.no);
+    eq(createPR(S, 'u1', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-03', lines: [{ item: 'MAT-CEM-001', qty: 1 }] }).lines[0].price, 450000, 'من آخر أمر شراء');
+    addMaster(S, 'u5', 'item', { code: 'MAT-BLK-009', name: 'طوب جديد', unit: 'قطعة', wh: 'WH-01' });
+    eq(byCode(S.items, 'MAT-BLK-009').wh, 'WH-01');
+    rejects(() => addMaster(S, 'u5', 'item', { code: 'MAT-BLK-010', name: 'طوب 2', unit: 'قطعة', wh: 'WH-09' }), 'غير موجود');
+    const c = createPR(S, 'u1', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-03', lines: [{ item: 'MAT-BLK-009', qty: 100 }] });
+    eq(c.total, 0); eq(c.warnings.length, 1, 'تنبيه بدون سعر');
+    allOk(S);
+  });
   T('تعدد المشاريع', 'مشروع جديد بميزانية مستقلة: يُقفل وحده، ومستنداته مربوطة به، والمشروع الأول ما يتأثرش', () => {
     const S = fresh();
     rejects(() => addProject(S, 'u1', { code: 'NEW', name: 'مشروع', startDate: '2026-12-01', endDate: '2027-12-01' }), 'صلاحية');
@@ -2768,7 +2792,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  createPR, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  createPR, estPrice, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -2999,6 +3023,8 @@ function itemDefault(code) {
     if (h && ok(h.wbs, h.act)) return { wbs: h.wbs, cbs: h.act, src: 'تصنيف مصروف سابق بنفس رمز المورد (' + h.ref + ')' }; }
   return null;
 }
+function itemWh(it) { const f = $('#frm'); if (!f || !it || !it.wh || !['ISS', 'OB'].includes(form) || !f.warehouse || f.dataset.whm === '1') return; if ([...f.warehouse.options].some(o => o.value === it.wh)) f.warehouse.value = it.wh; }
+function grnWh() { const f = $('#frm'); if (!f || !f.po || !f.warehouse || f.dataset.whm === '1') return; const po = E.docOf(S, f.po.value), it = po && po.lines[0] && E.byCode(S.items, po.lines[0].item); if (it && it.wh && [...f.warehouse.options].some(o => o.value === it.wh)) f.warehouse.value = it.wh; }
 function applyItemDefault(code) {
   const f = $('#frm'); if (!f || !f.wbs || !f.cbs || !['PR', 'ISS'].includes(form)) return;
   const h = $('#idefH'), d = itemDefault(code);
@@ -3464,7 +3490,7 @@ R.codes = () => {
   ${can ? '<button class="btn p" data-new="MD">+ كود جديد</button>' : '<span class="hint">إضافة الأكواد متاحة لمدير المشروع والمدير المالي.</span>'}</div>
   ${sec('عناصر WBS — ' + esc(PC()), pWbs(), base)}
   ${sec('الأنشطة (ERP act)', S.cbs, base)}
-  ${sec('الأصناف', S.items, [base[0], base[1], ['الوحدة', r => esc(r.unit)], ['السعر المرجعي', r => esc(E.fmt(r.refPrice)), 'n'], base[2]])}
+  ${sec('الأصناف', S.items, [base[0], base[1], ['الوحدة', r => esc(r.unit)], ['السعر المرجعي', r => esc(E.fmt(r.refPrice)), 'n'], ['المخزن', r => { const w = r.wh && E.byCode(S.warehouses, r.wh); return w ? esc(w.name) : '<span class="hint">—</span>'; }], base[2]])}
   ${sec('الموردون', S.suppliers, base)}
   ${sec('المخازن', S.warehouses, [base[0], base[1], ['المشروع', r => r.project ? esc(r.project) : '<span class="hint">عام للشركة</span>'], base[2]])}
   ${sec('دليل الحسابات', S.accounts, [base[0], base[1], ['يقبل قيدًا يدويًا', r => r.manual ? 'نعم' : 'لا — آلي']])}
@@ -3651,6 +3677,7 @@ function itemsDL() {
   const key = S.items.length + '|' + ver;
   if (d.dataset.k !== key) { d.innerHTML = S.items.filter(i => i.status === 'active').map(i => `<option value="${esc(i.code)}">${esc(i.name)}${i.unit ? ' — ' + esc(i.unit) : ''}</option>`).join(''); d.dataset.k = key; }
 }
+function estTxt(code) { const p = E.estPrice(S, code); return p ? esc(E.fmt(p)) + ' د.ل' : '<span class="hint">يتحدد في أمر الشراء</span>'; }
 function itemLine(t, l) {
   l = l || {};
   const it = E.byCode(S.items, l.item) || S.items[0];
@@ -3660,7 +3687,7 @@ function itemLine(t, l) {
   return `<div class="ln"><label>الصنف <small>(اكتب الرمز أو الاسم)</small><input data-f="item" list="itemsDL" value="${esc(it.code)}" autocomplete="off" dir="ltr"><small class="hint" data-iname>${esc(it.name)}</small></label>
   <label>الوحدة<select data-f="unit"${it.unit ? ' disabled' : ''}>${it.unit ? '' : '<option value="">—</option>'}${E.UNITS.map(u => `<option${u === it.unit ? ' selected' : ''}>${u}</option>`).join('')}</select></label>
   <label>الكمية${avail !== null ? ` <small>(متاح ${esc(E.fmtQ(avail))})</small>` : ''}<input data-f="qty" inputmode="decimal" value="${esc(l.qty ?? '')}"></label>
-  ${t === 'PR' ? `<label>السعر التقديري<input data-f="price" inputmode="decimal" value="${esc(l.price ?? (it.refPrice ? it.refPrice / 1000 : ''))}"></label>` : '<span></span>'}
+  ${t === 'PR' ? `<label>السعر التقديري <small>(تلقائي)</small><output data-est>${estTxt(it.code)}</output></label>` : '<span></span>'}
   <button type="button" class="x" data-rmline aria-label="حذف البند">×</button></div>`;
 }
 function obLine(l) {
@@ -3740,7 +3767,7 @@ const FORMS = {
     <div id="lines">${itemLine('TRF')}</div><p><button type="button" class="btn s" data-addline="TRF">+ إضافة صنف</button></p>`; },
   MD: () => `<div class="f"><label>نوع الكود<select name="kind">${Object.keys(E.MD).map(k => `<option value="${k}">${E.MD[k].label}</option>`).join('')}</select></label>
     <label>الكود<input name="code" dir="ltr" placeholder="${esc(E.MD.item.ex)}"></label><label>الاسم<input name="name"></label>
-    <label class="itm">وحدة القياس<select name="unit">${E.UNITS.map(u => `<option>${u}</option>`).join('')}</select></label><label class="itm">السعر المرجعي (د.ل)<input name="refPrice" inputmode="decimal"></label><label class="whp" style="display:none">المشروع التابع له<select name="project"><option value="">عام للشركة</option>${S.projects.map(p => `<option value="${esc(p.code)}"${p.code === PC() ? ' selected' : ''}>${esc(p.code)} — ${esc(p.name)}</option>`).join('')}</select></label></div>`
+    <label class="itm">وحدة القياس<select name="unit">${E.UNITS.map(u => `<option>${u}</option>`).join('')}</select></label><label class="itm">السعر المرجعي (د.ل) <small>(اختياري)</small><input name="refPrice" inputmode="decimal"></label><label class="itm">المخزن اللي ينزل فيه<select name="wh"><option value="">— اختر المخزن —</option>${S.warehouses.filter(w => w.status === 'active').map(w => `<option value="${esc(w.code)}"${S.warehouses.filter(v => v.status === 'active').length === 1 ? ' selected' : ''}>${esc(w.code)} — ${esc(w.name)}</option>`).join('')}</select></label><label class="whp" style="display:none">المشروع التابع له<select name="project"><option value="">عام للشركة</option>${S.projects.map(p => `<option value="${esc(p.code)}"${p.code === PC() ? ' selected' : ''}>${esc(p.code)} — ${esc(p.name)}</option>`).join('')}</select></label></div>`
 };
 function openForm(t, errHtml, pre) {
   form = t;
@@ -3748,6 +3775,7 @@ function openForm(t, errHtml, pre) {
   <div id="fe">${errHtml || ''}</div><form id="frm" novalidate>${FORMS[t]()}<div class="acts"><button class="btn p" type="submit">حفظ وإرسال للاعتماد</button><button class="btn" type="button" data-close>إلغاء</button></div></form>`;
   if (pre) { const f = $('#frm'); if (f) Object.keys(pre).forEach(k => { if (f[k] && [...(f[k].options || [])].some(o => o.value === pre[k])) f[k].value = pre[k]; }); }
   if (['PO', 'GRN', 'INV', 'PAY', 'CL', 'OCL', 'CO', 'RR'].includes(t)) srcLines(pre);
+  if (t === 'GRN') grnWh();
   if (t === 'REC') { const f = $('#frm'); if (f && f.claim) { const v = E.docOf(S, f.claim.value); f.amount.value = (E.payable(v) - E.paidOn(S, v.no, ['approved', 'submitted'])) / 1000; } }
   availLine(); lineTotal(); showOv();
 }
@@ -3797,7 +3825,7 @@ function lineTotal() {
     el.innerHTML = `هذه الفترة: <b>${money(s)}</b> · المحتجزات ${esc(c.retention)}٪: <b>${money(ret)}</b> · الصافي: <b>${money(s - ret)}</b>`; return; }
   if (form === 'SC' || form === 'OC') { let s = 0; document.querySelectorAll('#lines .ln').forEach(r => { const q = Number(r.querySelector('[data-f=qty]').value), p = Number(r.querySelector('[data-f=rate]').value); if (q > 0 && p > 0) s += Math.round(q * Math.round(p * 1000)); }); el.innerHTML = 'قيمة العقد: <b>' + money(s) + '</b>'; return; }
   if (form === 'PAY') { let s = 0; document.querySelectorAll('#lines [data-f=amount]').forEach(i => s += Math.round(Number(i.value || 0) * 1000)); el.innerHTML = 'إجمالي الدفعة: <b>' + money(s) + '</b>'; return; }
-  let t = 0; document.querySelectorAll('#lines .ln').forEach(r => { const q = Number(r.querySelector('[data-f=qty]').value), p = Number((r.querySelector('[data-f=price]') || {}).value); if (q > 0 && p > 0) t += Math.round(q * Math.round(p * 1000)); });
+  let t = 0; document.querySelectorAll('#lines .ln').forEach(r => { const q = Number(r.querySelector('[data-f=qty]').value), p = form === 'PR' ? E.estPrice(S, (r.querySelector('[data-f=item]') || {}).value || '') / 1000 : Number((r.querySelector('[data-f=price]') || {}).value); if (q > 0 && p > 0) t += Math.round(q * Math.round(p * 1000)); });
   el.innerHTML = 'الإجمالي التقديري: <b>' + money(t) + '</b>';
 }
 function collect() {
@@ -3824,6 +3852,7 @@ async function submitForm() {
   const x = collect();
   try {
     let d;
+    if (form === 'MD' && x.kind === 'item' && !x.wh && S.warehouses.some(w => w.status === 'active')) { $('#fe').innerHTML = '<div class="errs"><b>المخزن مطلوب.</b> اختر المخزن اللي ينزل فيه الصنف.</div>'; return; }
     if (form === 'MD') { await exec('addMaster', [x.kind, x]); save(); closeOv(); render(); toast('تمت إضافة الكود ' + x.code.toUpperCase()); return; }
     d = await exec('create' + form, [x]);
     save(); render(); openDoc(d.no); toast('تم الحفظ والإرسال للاعتماد: ' + d.no);
@@ -4240,10 +4269,12 @@ document.addEventListener('change', e => {
   if (t.id === 'me') { me = t.value; save(); closeOv(); render(); toast('أنت الآن: ' + uname(me) + ' — ' + urole(me)); return; }
   if (t.dataset.f === 'item') { const r = t.closest('.ln'), v = t.value.trim().split(/\s/)[0]; const it = E.byCode(S.items, v) || S.items.find(i => i.name.toLowerCase() === t.value.trim().toLowerCase()); const nm = r.querySelector('[data-iname]');
     if (!it) { if (nm) nm.textContent = 'رمز غير موجود في دليل الأصناف'; return; }
-    t.value = it.code; if (nm) nm.textContent = it.name + (it.unit ? ' — ' + it.unit : ''); const u = r.querySelector('[data-f=unit]'); if (u) { u.disabled = !!it.unit; u.value = it.unit || ''; } const p = r.querySelector('[data-f=price]'); if (p && form !== 'OB') p.value = it.refPrice ? it.refPrice / 1000 : ''; lineTotal(); applyItemDefault(it.code); }
+    t.value = it.code; if (nm) nm.textContent = it.name + (it.unit ? ' — ' + it.unit : ''); const u = r.querySelector('[data-f=unit]'); if (u) { u.disabled = !!it.unit; u.value = it.unit || ''; } const p = r.querySelector('[data-f=price]'); if (p && form !== 'OB') p.value = it.refPrice ? it.refPrice / 1000 : ''; const es = r.querySelector('[data-est]'); if (es) es.innerHTML = estTxt(it.code); itemWh(it); lineTotal(); applyItemDefault(it.code); }
   if ((t.name === 'wbs' || t.name === 'cbs') && e.isTrusted && t.form && t.form.id === 'frm') { t.form.dataset.manual = '1'; const h = $('#idefH'); if (h) { h.className = 'hint'; h.textContent = ''; } }
+  if (t.name === 'warehouse' && e.isTrusted && t.form && t.form.id === 'frm') t.form.dataset.whm = '1';
   if (t.name === 'wbs' || t.name === 'cbs') availLine();
   if (t.name === 'pr' || t.name === 'po' || t.name === 'contract' || t.name === 'supplier' && form === 'PAY') { srcLines(); lineTotal(); }
+  if (t.name === 'po' && form === 'GRN') grnWh();
   if (t.name === 'claim' && form === 'REC') { const v = E.docOf(S, t.value); $('#frm').amount.value = (E.payable(v) - E.paidOn(S, v.no, ['approved', 'submitted'])) / 1000; }
   if (t.id === 'ledAcc') { acctAcc = t.value; render(); }
   if (t.name === 'kind') { const k = t.value; $('#frm').code.placeholder = E.MD[k].ex; document.querySelectorAll('.itm').forEach(x => x.style.display = k === 'item' ? '' : 'none'); document.querySelectorAll('.whp').forEach(x => x.style.display = k === 'warehouse' ? '' : 'none'); }
