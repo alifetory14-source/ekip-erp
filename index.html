@@ -872,7 +872,7 @@ function checkWbsCbs(errs, S, project, wbs, cbs) {
   if (!w) errs.push(E('عنصر WBS مطلوب أو غير موجود.', 'اختر عنصر WBS من القائمة.'));
   else if (w.project !== project) errs.push(E('عنصر WBS ' + wbs + ' لا يتبع المشروع ' + project + '.', 'اختر عنصرًا من عناصر هذا المشروع.'));
   if (!byCode(S.cbs, cbs)) errs.push(E('النشاط مطلوب أو غير موجود.', 'اختر النشاط من القائمة.'));
-  if (w && byCode(S.cbs, cbs) && !budgetLine(S, project, wbs, cbs)) {
+  if (w && byCode(S.cbs, cbs) && !budgetLine(S, project, wbs, cbs) && !ceilingOf(S, project)) {
     errs.push(E('لا توجد ميزانية معتمدة للبند ' + wbs + ' / ' + cbs + '.', 'اختر بندًا له ميزانية، أو اطلب من الإدارة اعتماد ميزانية لهذا البند أولًا.'));
   }
 }
@@ -915,7 +915,55 @@ function consumption(S, p, w, c) {
   const budget = b ? b.amount : 0, used = committed + received + expenses + certified;
   return { project: p, wbs: w, cbs: c, budget, committed, received, expenses, certified, issued, used, available: budget - used };
 }
+// ===== الميزانية الإجمالية للمشروع: سقف واحد لكل المصاريف، وكل مصروف ينسجل على بنده الحقيقي وينخصم من نفس السقف =====
+const ceilingOf = (S, p) => { const P = prjOf(S, p); return P && P.ceiling ? P.ceiling : 0; };
+function projectUsed(S, p) {
+  let committed = 0, received = 0, expenses = 0, certified = 0;
+  for (const po of S.docs.PO) {
+    if (po.status !== 'approved') continue;
+    const pr = docOf(S, po.pr);
+    if (!pr || pr.project !== p) continue;
+    po.lines.forEach((l, i) => { committed += lineVal(Math.max(0, rq(l.qty - receivedQty(S, po.no, i))), l.price); });
+  }
+  for (const g of S.docs.GRN) { if (g.status !== 'approved') continue; const pr = docOf(S, (docOf(S, g.po) || {}).pr); if (pr && pr.project === p) received += g.total; }
+  for (const e of S.docs.EXP) if (e.status === 'approved' && e.project === p) expenses += e.total;
+  for (const j of S.docs.MJ) if (j.status === 'approved' && j.project === p) j.lines.forEach(l => { if (l.wbs && (byCode(S.accounts, l.acc) || {}).type === 'exp') expenses += (l.dr || 0) - (l.cr || 0); });
+  for (const sc of S.docs.SC) {
+    if (sc.status !== 'approved' || sc.project !== p) continue;
+    const cert = S.docs.CL.filter(d => d.contract === sc.no && d.status === 'approved').reduce((s, d) => s + d.total, 0);
+    certified += cert; committed += Math.max(0, sc.total - cert);
+  }
+  const ceiling = ceilingOf(S, p), used = committed + received + expenses + certified;
+  return { project: p, ceiling, committed, received, expenses, certified, used, available: ceiling - used };
+}
+function ceilCheck(errs, S, p, amount, label) {
+  const ce = ceilingOf(S, p); if (!ce) return;
+  const k = projectUsed(S, p);
+  if (amount > k.available) errs.push(E(label + ' (' + fmt(amount) + ' د.ل) يتجاوز المتاح في الميزانية الإجمالية للمشروع (' + fmt(k.available) + ' د.ل من ' + fmt(ce) + ').', 'خفّض المبلغ، أو يزيد المدير المالي الميزانية الإجمالية بموافقة الإدارة.'));
+}
+function setCeiling(S, uid, x) {
+  needPerm(S, uid, 'BUD.lock');
+  x = x || {};
+  const p = prjOf(S, x.project), errs = [];
+  if (!p) throw new VErr([E('المشروع غير موجود.', '')]);
+  const n = Number(x.amount), note = String(x.note || '').trim(), before = p.ceiling || 0;
+  if (x.amount === '' || x.amount === undefined || !isFinite(n) || n <= 0 || !dec3(n)) errs.push(E('مبلغ الميزانية الإجمالية غير صحيح.', 'رقم موجب بالدينار، مثل 100000.'));
+  if (note.length < 5) errs.push(E('مرجع القرار مطلوب.', 'اكتب مصدر المبلغ، مثل: أمر الإدارة بتاريخ كذا.'));
+  check(errs);
+  const amount = toM(n), used = projectUsed(S, p.code).used;
+  if (amount < used) throw new VErr([E('المبلغ أقل من المصروف والملتزم به فعلًا (' + fmt(used) + ' د.ل).', 'الميزانية ما تنقصش تحت اللي انصرف.')]);
+  if (amount === before) throw new VErr([E('نفس المبلغ الحالي.', '')]);
+  p.ceiling = amount;
+  if (!projLocked(S, p.code)) { p.budgetLocked = true; p.budgetVersion = p.budgetVersion || 1; if (p === S.projects[0]) { S.budgetLocked = true; S.budgetVersion = S.budgetVersion || 1; } }
+  (S.budgetHistory = S.budgetHistory || []).push({ project: p.code, v: p.budgetVersion || 1, co: null, date: today(S), ceiling: { from: before, to: amount }, note, changes: [] });
+  log(S, uid, before ? 'تعديل الميزانية الإجمالية' : 'اعتماد الميزانية الإجمالية', p.code, fmt(before) + ' ← ' + fmt(amount) + ' د.ل — ' + note);
+  return p;
+}
 function budgetCheck(errs, S, p, w, c, amount, label) {
+  ceilCheck(errs, S, p, amount, label);
+  lineCheck(errs, S, p, w, c, amount, label);
+}
+function lineCheck(errs, S, p, w, c, amount, label) {
   if (!budgetLine(S, p, w, c)) return;
   const k = consumption(S, p, w, c);
   if (amount > k.available) {
@@ -1443,7 +1491,8 @@ function approve(S, uid, no) {
     const after = {};
     d.lines.forEach(l => { if ((byCode(S.accounts, l.acc) || {}).bank) after[l.acc] = (after[l.acc] || accBalance(S, l.acc)) + (l.dr || 0) - (l.cr || 0); });
     Object.keys(after).forEach(a => { if (after[a] < 0) errs.push(E('القيد يجعل رصيد ' + byCode(S.accounts, a).name + ' سالبًا (' + fmt(after[a]) + ').', 'لا يجوز أن يصبح رصيد المصرف أو الخزينة سالبًا.')); });
-    d.lines.forEach(l => { if ((byCode(S.accounts, l.acc) || {}).type === 'exp' && l.dr) budgetCheck(errs, S, d.project, l.wbs, l.cbs, l.dr, 'سطر المصروف'); });
+    d.lines.forEach(l => { if ((byCode(S.accounts, l.acc) || {}).type === 'exp' && l.dr) lineCheck(errs, S, d.project, l.wbs, l.cbs, l.dr, 'سطر المصروف'); });
+    ceilCheck(errs, S, d.project, d.lines.filter(l => (byCode(S.accounts, l.acc) || {}).type === 'exp').reduce((s, l) => s + (l.dr || 0) - (l.cr || 0), 0), 'مصروفات القيد');
   }
   if (d.type === 'OB') d.lines.forEach((l, i) => { if (!byCode(S.items, l.item)) errs.push(E('السطر ' + (i + 1) + ': الصنف لم يعد موجودًا.', '')); });
   if (d.type === 'TRF') d.lines.forEach((l, i) => {
@@ -1685,7 +1734,7 @@ function createMJ(S, uid, x) {
     if (dr < 0 || cr < 0 || !dec3(dr) || !dec3(cr)) errs.push(E(lb + ': المبلغ غير صحيح.', 'مبلغ موجب بثلاث خانات عشرية كحد أقصى.'));
     const ln = { acc: a.code, dr: toM(dr), cr: toM(cr) };
     if (a.type === 'exp') {
-      if (!l.wbs || !l.cbs || !budgetLine(S, project, l.wbs, l.cbs)) errs.push(E(lb + ': سطر المصروف يحتاج عنصر WBS ونشاط له ميزانية.', 'اختر البند من القائمة.'));
+      if (!l.wbs || !l.cbs || !(budgetLine(S, project, l.wbs, l.cbs) || (ceilingOf(S, project) && byCode(S.wbs, l.wbs) && byCode(S.cbs, l.cbs)))) errs.push(E(lb + ': سطر المصروف يحتاج عنصر WBS ونشاط له ميزانية.', 'اختر البند من القائمة.'));
       ln.wbs = l.wbs; ln.cbs = l.cbs;
     }
     lines.push(ln);
@@ -2420,6 +2469,7 @@ function reconcile(S) {
   add('حساب تكلفة مقاولي الباطن 5310 = إجمالي المستخلصات المعتمدة', sumF('CL', 'total'), accBalance(S, '5310'));
   add('حساب المالك 1210 = صافي المستخلصات + الإفراجات − التحصيلات', sumF('OCL', 'net') + rrSum('OC') - sumA('REC'), accBalance(S, '1210'));
   add('حساب محتجزات لدى المالك 1220 = المحتجز − المُفرج عنه', sumF('OCL', 'retention') - rrSum('OC'), accBalance(S, '1220'));
+  add('مشاريع تجاوز صرفها الميزانية الإجمالية (المتوقع 0)', 0, S.projects.filter(p => p.ceiling && projectUsed(S, p.code).used > p.ceiling).length, false);
   add('بنود ميزانية مستخدمها أكبر من قيمتها (المتوقع 0)', 0, S.budgets.filter(b => consumption(S, b.project, b.wbs, b.cbs).available < 0).length, false);
   add('حساب الإيرادات 4110 = إجمالي مستخلصات المالك المعتمدة', sumF('OCL', 'total'), -accBalance(S, '4110'));
   add('مجموع أرصدة الموردين التفصيلية = حساب الموردين', suppliersSummary(S).reduce((s, r) => s + r.due, 0), -accBalance(S, '2120'));
@@ -3083,6 +3133,28 @@ function runTests() {
     setUserExtra(S, 'u5', 'u5', []); eq(user(S, 'u5').extra, undefined); eq(can(S, 'u5', 'MJ.create'), false);
     allOk(S);
   });
+  T('الميزانية الإجمالية', 'سقف واحد لكل المصاريف: المدير المالي يعتمده بمرجع، والمصروفات تنسجل على أي بند حقيقي وتنخصم منه، وما يتجاوزش', () => {
+    const S = newState({ clean: true, projectName: 'ملعب', startDate: '2026-01-01', endDate: '2027-12-31', today: '2026-11-10', now: '2026-11-10T08:00:00Z' });
+    S.users.push({ id: 'f', name: 'مالي', role: 'fm' }, { id: 'p', name: 'مشروع', role: 'pm' }, { id: 'a', name: 'محاسب', role: 'acc' }, { id: 's', name: 'موقع', role: 'site' });
+    S.wbs.push({ code: 'STD.03', name: 'موقع', project: 'STD', status: 'active' }, { code: 'STD.04', name: 'حفر', project: 'STD', status: 'active' });
+    S.accounts.find(x => x.code === '1110');
+    rejects(() => createEXP(S, 'a', { wbs: 'STD.03', cbs: 'C-OVH', account: '5210', bank: '1110', amount: 10, payee: 'x', invoiceNo: '1', desc: 'd', date: '2026-11-10' }), 'ميزانية');
+    rejects(() => setCeiling(S, 'p', { amount: 100000, note: 'أمر الإدارة' }), 'صلاحية');
+    rejects(() => setCeiling(S, 'f', { amount: 100000 }), 'مرجع');
+    setCeiling(S, 'f', { amount: 100000, note: 'أمر الإدارة 2026-12-04' });
+    eq(projLocked(S, 'STD'), true); eq(projectUsed(S, 'STD').available, toM(100000));
+    approve(S, 'f', createMJ(S, 'a', { date: '2026-11-10', memo: 'تمويل', lines: [{ acc: '1110', dr: 150000 }, { acc: '3110', cr: 150000 }] }).no);
+    const e1 = createEXP(S, 'a', { wbs: 'STD.04', cbs: 'C-EQP', account: '5220', bank: '1110', amount: 60000, payee: 'مؤجر', invoiceNo: 'R1', desc: 'إيجار حفار', date: '2026-11-10' });
+    approve(S, 'f', e1.no);
+    eq(projectUsed(S, 'STD').used, toM(60000));
+    rejects(() => createEXP(S, 'a', { wbs: 'STD.03', cbs: 'C-OVH', account: '5210', bank: '1110', amount: 50000, payee: 'م', invoiceNo: 'R2', desc: 'مياه', date: '2026-11-10' }), 'الميزانية الإجمالية');
+    const mj = createMJ(S, 'a', { date: '2026-11-10', memo: 'أجور', lines: [{ acc: '5230', dr: 30000, wbs: 'STD.03', cbs: 'C-LAB' }, { acc: '5230', dr: 20000, wbs: 'STD.04', cbs: 'C-LAB' }, { acc: '1110', cr: 50000 }] });
+    rejects(() => approve(S, 'f', mj.no), 'الميزانية الإجمالية');
+    rejects(() => setCeiling(S, 'f', { amount: 50000, note: 'تخفيض' }), 'أقل من');
+    setCeiling(S, 'f', { amount: 120000, note: 'زيادة بأمر الإدارة' }); approve(S, 'f', mj.no);
+    eq(projectUsed(S, 'STD').available, toM(10000));
+    allOk(S);
+  });
   T('تعبئة المياه والنافطة', 'كل نقلة بإيصال ما يتكررش ولا تتجاوز سعة الخزان، وتتسوى آخر الشهر بقيد واحد من خزينة الموقع، ولو انرفض القيد ترجع التعبئات مفتوحة', () => {
     const S = fresh();
     S.users.push({ id: 'f1', name: 'مسؤول الحركة', role: 'fleet' });
@@ -3167,7 +3239,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  addEquipment, updateEquipment, createEQL, createMNT, createFIL, settleFills, filOpen, FIL_KINDS, fleetReport, openMNT, EQ_KINDS, MNT_KINDS, createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setUserExtra, rolesOf, canApprove, EXTRA_OK, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  addEquipment, updateEquipment, createEQL, createMNT, createFIL, settleFills, filOpen, FIL_KINDS, fleetReport, openMNT, EQ_KINDS, MNT_KINDS, createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setUserExtra, setCeiling, projectUsed, ceilingOf, rolesOf, canApprove, EXTRA_OK, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -3738,7 +3810,8 @@ function render() {
 const R = {};
 R.dash = () => {
   const rows = E.budgetReport(S).filter(r => r.project === PC()), T = k => rows.reduce((s, r) => s + r[k], 0);
-  const tb = T('budget'), used = T('used'), pct = tb ? used / tb * 100 : 0;
+  const ceil = E.ceilingOf(S, PC()), cu = ceil ? E.projectUsed(S, PC()) : null;
+  const tb = ceil || T('budget'), used = ceil ? cu.used : T('used'), pct = tb ? used / tb * 100 : 0;
   const pending = E.pendingFor(S, me), allPend = Object.values(S.docs).flat().filter(seeDoc).filter(d => d.status === 'submitted');
   const alerts = [];
   S.docs.PO.filter(p => p.status === 'submitted' && p.warnings.length).forEach(p => p.warnings.forEach(w => alerts.push(`<b>تنبيه المساعد</b> على ${lnk(p.no)}: ${esc(w)} <small class="hint">للمراجعة فقط</small>`)));
@@ -3942,7 +4015,7 @@ function guidePanel() {
     { ok: S.wbs.length > 0 && S.items.length > 0, t: 'الأكواد والأصناف (WBS، الأنشطة، الأصناف، المخازن)', who: ['admin'], go: 'codes' },
     { ok: !need.length, t: 'حسابات فريق العمل', sub: need.length ? 'ناقص: ' + need.map(RN).join('، ') : '', who: ['admin'], go: 'users' },
     { ok: S.suppliers.length > 0, t: 'الموردين', sub: S.suppliers.length ? '' : 'أضف المورد من «+ كود جديد» في شاشة الأكواد', who: ['pm', 'fm'], go: 'codes' },
-    { ok: pBudgets().length > 0, t: 'بنود الميزانية (WBS × النشاط)', who: ['pm', 'fm'], go: 'codes' },
+    { ok: pBudgets().length > 0 || !!E.ceilingOf(S, PC()), t: 'بنود الميزانية (WBS × النشاط)', who: ['pm', 'fm'], go: 'codes' },
     { ok: pLocked(), t: 'اعتماد الميزانية الأولية', who: ['fm'], go: 'codes' },
     { ok: Object.keys(IDEF).length > 0, t: 'البند الافتراضي للأصناف (اختياري، يسهّل طلب الشراء)', who: ['pm', 'fm', 'tech'], go: 'codes', opt: true }
   ];
@@ -4545,6 +4618,7 @@ let form = null;
 function availLine() {
   const f = $('#frm'); if (!f || !f.wbs || !f.cbs) return;
   const b = E.consumption(S, PC(), f.wbs.value, f.cbs.value), el = $('#avl');
+  if (el && E.ceilingOf(S, PC()) && !pBudgets().some(x => x.wbs === f.wbs.value && x.cbs === f.cbs.value)) { el.innerHTML = `المتاح في الميزانية الإجمالية: <b>${money(E.projectUsed(S, PC()).available)}</b>`; return; }
   if (el) el.innerHTML = E.byCode(S.wbs, f.wbs.value) && pBudgets().some(x => x.wbs === f.wbs.value && x.cbs === f.cbs.value) ? `المتاح في ميزانية هذا البند: <b>${money(b.available)}</b>` : '<b style="color:var(--brick)">لا توجد ميزانية معتمدة لهذا البند</b>';
 }
 function ctrLine() {
@@ -4896,7 +4970,7 @@ HRT.emp = (H, full) => {
   <label>تاريخ المباشرة<input name="hireDate" type="date" value="${esc(td())}"></label><label>نوع العقد<select name="contract">${Object.entries(HRE.CONTRACTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label><label>نهاية العقد <small class="hint">(اختياري)</small><input name="contractEnd" type="date"></label>
   <label>نهاية الإقامة <small class="hint">(لغير الليبيين)</small><input name="residenceEnd" type="date"></label><label>طريقة الأجر<select name="pay"><option value="monthly">شهري</option><option value="daily">يومي</option></select></label><label>المرتب الأساسي أو أجر اليوم (د.ل)<input name="basic" inputmode="decimal"></label>
   <label>بدل السكن الشهري<input name="housing" inputmode="decimal" placeholder="0"></label><label>بدل المواصلات الشهري<input name="transport" inputmode="decimal" placeholder="0"></label><label>بدل الإعاشة الشهري<input name="food" inputmode="decimal" placeholder="0"></label>
-  <label>بند التكلفة (WBS / النشاط)<select name="cost"><option value="">—</option>${hrCostOpts()}</select></label></div>
+  ${hrCostOpts() || !E.ceilingOf(S, PC()) ? `<label>بند التكلفة (WBS / النشاط)<select name="cost"><option value="">—</option>${hrCostOpts()}</select></label>` : `<label>عنصر WBS للتكلفة<select name="cwbs"><option value="">—</option>${opts(pWbs().filter(w => w.status === 'active'))}</select></label><label>النشاط<select name="ccbs"><option value="">—</option>${opts(S.cbs)}</select></label>`}</div>
   <p class="hint">بند التكلفة يحدد وين ينزل مرتبه في الميزانية لما يتسجل قيد المرتبات.</p>
   <p><button class="btn p" type="submit" id="hrEmpB">إضافة الموظف</button> <button class="btn s" type="button" id="hrEmpX" hidden>إلغاء التعديل</button></p></form></details>
   <details style="margin-top:8px"><summary style="cursor:pointer;min-height:32px;font-weight:600">إنهاء خدمة موظف</summary>
@@ -5009,7 +5083,7 @@ document.addEventListener('click', async e => {
       const x = HRE.emp(HR.H, d.hredit), f = $('#hrEmpF'); if (!x || !f) return;
       ['code', 'name', 'job', 'dept', 'nationality', 'idNo', 'phone', 'hireDate', 'contract', 'contractEnd', 'residenceEnd', 'pay'].forEach(k => { f.elements[k].value = x[k] || ''; });
       ['basic', 'housing', 'transport', 'food'].forEach(k => { f.elements[k].value = x[k] ? x[k] / 1000 : ''; });
-      f.elements.cost.value = x.wbs ? x.wbs + '|' + x.cbs : '';
+      if (f.elements.cost) f.elements.cost.value = x.wbs ? x.wbs + '|' + x.cbs : ''; else { f.elements.cwbs.value = x.wbs || ''; f.elements.ccbs.value = x.cbs || ''; }
       $('#hrEmpD').open = true; $('#hrEmpS').textContent = 'تعديل ' + x.name; $('#hrEmpB').textContent = 'حفظ التعديل'; $('#hrEmpX').hidden = false; f.scrollIntoView({ block: 'start', behavior: 'smooth' }); return;
     }
     if (b.id === 'hrEmpX') { render(); return; }
@@ -5050,7 +5124,7 @@ document.addEventListener('submit', async e => {
   const x = hrForm(f);
   try {
     if (f.id === 'hrEmpF') {
-      const c = (x.cost || '').split('|'); x.wbs = c[0] || ''; x.cbs = c[1] || ''; delete x.cost;
+      const c = (x.cost || '').split('|'); x.wbs = x.cwbs !== undefined ? x.cwbs : c[0] || ''; x.cbs = x.ccbs !== undefined ? x.ccbs : c[1] || ''; delete x.cost; delete x.cwbs; delete x.ccbs;
       const code = x.code; delete x.code;
       if (code) { await hrDo('updateEmployee', [code, x]); hrDone('تم حفظ تعديل ' + x.name); } else { const r = await hrDo('addEmployee', [x]); hrDone('تمت إضافة الموظف ' + ((r && r.code) || r || '')); }
       return;
@@ -5136,7 +5210,21 @@ document.addEventListener('change', async e => { const t = e.target; if (!t.data
   try { await exec('setDeptHead', [t.dataset.dhead, t.value]); save(); render(); toast('تم تغيير رئيس القسم'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
 document.addEventListener('change', e => { if (e.target.id === 'prjSel') setCP(e.target.value); });
 // ===== مرحلة الإعداد: المشروع والميزانية الأولية =====
-function setupPanel() {
+function setupPanel() { return ceilPanel() + setupPanel0(); }
+function ceilPanel() {
+  const canL = E.can(S, me, 'BUD.lock'), ce = E.ceilingOf(S, PC());
+  if (!ce && (pLocked() || !canL)) return '';
+  const k = ce ? E.projectUsed(S, PC()) : null, hist = (S.budgetHistory || []).filter(h => h.ceiling && h.project === PC()).slice().reverse();
+  return `<div class="panel" style="margin-bottom:18px" id="ceilP"><h3 style="margin-top:0">الميزانية الإجمالية للمشروع</h3>
+  <p class="hint" style="margin-top:0">مبلغ واحد لكل مصاريف المشروع. كل طلب أو مصروف ينسجل على بنده الحقيقي (WBS والنشاط)، وينخصم من نفس المبلغ، والمنظومة توقف أي صرف يتجاوزه.</p>
+  ${ce ? `<div class="kpis"><div class="kpi glass"><div class="kh"><span>الميزانية الإجمالية</span></div><div><b>${money(ce)}</b></div></div><div class="kpi glass"><div class="kh"><span>المصروف والملتزم به</span></div><div><b>${money(k.used)}</b><em>${(k.used / ce * 100).toFixed(1)}٪</em></div></div><div class="kpi glass"><div class="kh"><span>المتاح</span></div><div><b>${money(k.available)}</b></div></div></div>` : ''}
+  ${canL ? `<div id="ceilE"></div><form id="ceilF" novalidate><div class="f"><label>${ce ? 'المبلغ الجديد' : 'المبلغ'} (د.ل)<input name="amount" inputmode="decimal" placeholder="مثل 100000"></label><label style="grid-column:span 2">مرجع القرار<input name="note" placeholder="مثل: أمر الإدارة بتاريخ 2026-12-04"></label></div><p><button class="btn ${ce ? 's' : 'p'}" type="submit">${ce ? 'تعديل الميزانية الإجمالية' : 'اعتماد الميزانية الإجمالية'}</button></p></form>` : ''}
+  ${hist.length ? `<ul class="hint" style="margin:6px 0 0;padding-inline-start:18px">${hist.map(h => `<li>${esc(h.date)}: ${esc(E.fmt(h.ceiling.from))} ← <b>${esc(E.fmt(h.ceiling.to))}</b> — ${esc(h.note || '')}</li>`).join('')}</ul>` : ''}</div>`;
+}
+document.addEventListener('submit', async e => { if (!e.target || e.target.id !== 'ceilF') return; e.preventDefault(); e.stopImmediatePropagation(); const el = e.target.elements;
+  try { await exec('setCeiling', [{ project: PC(), amount: el.amount.value.trim(), note: el.note.value.trim() }]); save(); render(); toast('تم حفظ الميزانية الإجمالية'); }
+  catch (er) { const x = $('#ceilE'); if (x) x.innerHTML = errBox(er); } }, true);
+function setupPanel0() {
   const p = P(), canB = E.can(S, me, 'BUD.setup'), canL = E.can(S, me, 'BUD.lock'), canP = E.can(S, me, 'PRJ.setup');
   if (pLocked()) return canP ? `<details class="panel" style="margin-bottom:16px"><summary style="cursor:pointer;min-height:32px">بيانات المشروع</summary><div id="setupE"></div><form id="prjF" novalidate><div class="f" style="margin-top:10px"><label style="grid-column:span 2">اسم المشروع<input name="pname" value="${esc(p.name)}"></label></div><p class="hint">البدء ${esc(p.startDate || '—')} · الإنهاء التعاقدي ${esc(p.endDate || '—')} — تغيير المدة يكون بأمر تغيير.</p><p><button class="btn s" type="submit">حفظ الاسم</button></p></form></details>` : '';
   const total = pBudgets().reduce((s, b) => s + b.amount, 0);
@@ -5557,7 +5645,7 @@ document.addEventListener('submit', e => {
     saveIdef(n).then(() => { toast('تم حفظ البند الافتراضي للصنف ' + it.code); render(); const d = document.querySelector('#idefF'); if (d) d.closest('details').open = true; }).catch(x => { $('#idefE').innerHTML = '<span class="errs">' + esc('تعذر الحفظ: ' + x.message) + '</span>'; }); return; }
   if (f.id === 'prjF' || f.id === 'newPrjF' || f.id === 'depF') return setupAct(null, f);
   if (f.id === 'budF') return setupAct(null, f);
-  if (f.id === 'eqF' || /^hr/.test(f.id)) return;
+  if (f.id === 'eqF' || f.id === 'ceilF' || /^hr/.test(f.id)) return;
   submitForm();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ov').classList.contains('on')) closeOv(); });
