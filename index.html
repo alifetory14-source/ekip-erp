@@ -620,9 +620,10 @@ details summary{font-weight:600}
 'use strict';
 
 // ===== ثوابت =====
-const ROLES = { site: 'مهندس موقع', proc: 'مسؤول مشتريات', store: 'أمين مخزن', pm: 'مدير المشروع', fm: 'المدير المالي', acc: 'محاسب', tech: 'المهندس الفني', plan: 'مهندس تخطيط', aud: 'مراجع مالي', viewer: 'مطّلع (قراءة فقط)' };
+const ROLES = { site: 'مهندس موقع', proc: 'مسؤول مشتريات', store: 'أمين مخزن', pm: 'مدير المشروع', fm: 'المدير المالي', acc: 'محاسب', tech: 'المهندس الفني', plan: 'مهندس تخطيط', aud: 'مراجع مالي', fleet: 'مسؤول الحركة', viewer: 'مطّلع (قراءة فقط)' };
 const PERM = {
-  'PR.create': ['site', 'tech', 'plan', 'store', 'proc', 'acc', 'pm', 'fm'], 'PR.approve': ['pm', 'fm'], 'PR.cancel': ['pm', 'fm'], 'PR.store': ['store'],
+  'PR.create': ['site', 'tech', 'plan', 'store', 'proc', 'acc', 'fleet', 'pm', 'fm'],
+  'EQ.manage': ['fleet', 'pm', 'fm'], 'EQL.create': ['fleet'], 'EQL.approve': ['site', 'pm'], 'MNT.create': ['fleet'], 'MNT.approve': ['pm', 'fm'], 'FIL.create': ['fleet', 'site', 'store'], 'FIL.approve': ['site', 'pm'], 'PR.approve': ['pm', 'fm'], 'PR.cancel': ['pm', 'fm'], 'PR.store': ['store'],
   'PO.create': ['proc'], 'PO.approve': ['pm', 'fm'], 'PO.cancel': ['fm'],
   'GRN.create': ['store'], 'GRN.approve': ['site'], 'GRN.reverse': ['fm'],
   'ISS.create': ['store'], 'ISS.approve': ['pm'], 'ISS.reverse': ['fm'],
@@ -647,7 +648,7 @@ const PERM = {
   'DOC.attach': ['site', 'proc', 'store', 'pm', 'fm', 'acc', 'tech', 'plan', 'aud']
 };
 const LIMITS = { 'PO.approve': { pm: 100000000 }, 'SC.approve': { pm: 100000000 }, 'CL.approve': { pm: 100000000 } }; // بالدرهم: 100,000 د.ل
-const DOC = { PR: 'طلب شراء', PO: 'أمر شراء', GRN: 'محضر استلام', ISS: 'إذن صرف', TRF: 'تحويل مخزني', EXP: 'مصروف', INV: 'فاتورة مورد', PAY: 'دفعة لمورد', MJ: 'قيد يومية', SC: 'عقد مقاول باطن', CL: 'مستخلص مقاول باطن', OC: 'عقد المالك', OCL: 'مستخلص المالك', REC: 'تحصيل من المالك', CO: 'أمر تغيير', RR: 'إفراج محتجزات', OB: 'رصيد مخزون افتتاحي', HX: 'مصروف سابق' };
+const DOC = { FIL: 'تعبئة مياه أو نافطة', EQL: 'يومية تشغيل معدة', MNT: 'أمر صيانة', PR: 'طلب شراء', PO: 'أمر شراء', GRN: 'محضر استلام', ISS: 'إذن صرف', TRF: 'تحويل مخزني', EXP: 'مصروف', INV: 'فاتورة مورد', PAY: 'دفعة لمورد', MJ: 'قيد يومية', SC: 'عقد مقاول باطن', CL: 'مستخلص مقاول باطن', OC: 'عقد المالك', OCL: 'مستخلص المالك', REC: 'تحصيل من المالك', CO: 'أمر تغيير', RR: 'إفراج محتجزات', OB: 'رصيد مخزون افتتاحي', HX: 'مصروف سابق' };
 const HX_STATUS = ['Classified', 'Question', 'Missing document'];
 const HX_SOURCES = ['Local purchase', 'Petty cash', 'RFP / PO', 'HO spending list', 'Other'];
 const DOC_TYPES = Object.keys(DOC);
@@ -686,7 +687,7 @@ function newState(opts) {
   const S = {
     v: 1, fixedToday: opts.today || null, fixedNow: opts.now || null,
     seq: {}, audit: [], journal: [], stock: {},
-    docs: { PR: [], PO: [], GRN: [], ISS: [], TRF: [], EXP: [], INV: [], PAY: [], MJ: [], SC: [], CL: [], OC: [], OCL: [], REC: [], CO: [], RR: [], OB: [], HX: [] }, budgetVersion: 1, budgetHistory: [], closedThrough: null,
+    docs: { PR: [], PO: [], GRN: [], ISS: [], TRF: [], EXP: [], INV: [], PAY: [], MJ: [], SC: [], CL: [], OC: [], OCL: [], REC: [], CO: [], RR: [], OB: [], HX: [], EQL: [], MNT: [], FIL: [] }, budgetVersion: 1, budgetHistory: [], closedThrough: null,
     users: [
       { id: 'u1', name: 'م. سالم الفيتوري', role: 'site' },
       { id: 'u2', name: 'خالد المسماري', role: 'proc' },
@@ -810,7 +811,7 @@ function docProject(S, d, depth) {
   return null;
 }
 function newDoc(S, uid, t, fields) {
-  if (!['MJ', 'OB', 'HX', 'TRF'].includes(t)) { const pc = fields.project || docProject(S, fields) || S.projects[0].code; if (!projLocked(S, pc)) guardLocked(S, pc); }
+  if (!['MJ', 'OB', 'HX', 'TRF', 'MNT'].includes(t)) { const pc = fields.project || docProject(S, fields) || S.projects[0].code; if (!projLocked(S, pc)) guardLocked(S, pc); }
   if (!S.docs[t]) S.docs[t] = [];
   const d = Object.assign({ no: nextNo(S, t), type: t, status: 'submitted', createdBy: uid, createdAt: now(S), history: [] }, fields);
   d.history.push({ at: now(S), user: uid, action: 'إنشاء وإرسال للاعتماد', from: null, to: 'submitted' });
@@ -1037,7 +1038,7 @@ function signPR(S, uid, no, x) {
   return d;
 }
 // دور القسم: الموظف اللي ينحط في القسم ياخذ دوره تلقائيًا (ما عدا مدير المشروع والمدير المالي والمراجع)
-const DEPT_ROLES = ['site', 'tech', 'plan', 'store', 'proc', 'acc'];
+const DEPT_ROLES = ['site', 'tech', 'plan', 'store', 'proc', 'acc', 'fleet'];
 const KEEP_ROLE = ['pm', 'fm', 'aud'];
 function applyDeptRole(S, uid, u, dep) {
   if (!u || !dep || !dep.role || KEEP_ROLE.includes(u.role) || u.role === dep.role) return;
@@ -1096,6 +1097,151 @@ function setDeptHead(S, uid, code, head) {
 }
 
 // ===== أمر الشراء =====
+// ===== قسم الحركة: المعدات والسيارات، يومية التشغيل، الصيانة (الوقود وقطع الغيار تُصرف بإذن صرف مربوط بالمعدة) =====
+const EQ_KINDS = ['حفار', 'لودر', 'بلدوزر', 'جريدر', 'شاحنة قلاب', 'رافعة', 'خلاطة خرسانة', 'مضخة خرسانة', 'دكاكة', 'مولد كهرباء', 'سيارة', 'أخرى'];
+const MNT_KINDS = ['عطل', 'صيانة دورية'];
+function openMNT(S, code, exceptNo) { return (S.docs.MNT || []).find(d => d.equipment === code && d.status === 'submitted' && d.no !== exceptNo); }
+function eqRate(errs, v) {
+  if (v === '' || v === undefined || v === null) return 0;
+  const n = Number(v);
+  if (!isFinite(n) || n < 0 || !dec3(n)) { errs.push(E('تكلفة الساعة غير صحيحة.', 'رقم موجب بالدينار، أو اتركها فارغة.')); return 0; }
+  return toM(n);
+}
+function addEquipment(S, uid, x) {
+  needPerm(S, uid, 'EQ.manage');
+  S.equipment = S.equipment || [];
+  const errs = [], code = String(x.code || '').trim().toUpperCase(), name = String(x.name || '').trim(), plate = String(x.plate || '').trim();
+  if (!/^EQ-\d{3}$/.test(code)) errs.push(E('صيغة كود المعدة غير صحيحة.', 'مثل EQ-001.'));
+  else if (byCode(S.equipment, code)) errs.push(E('الكود ' + code + ' مستخدم مسبقًا.', 'الكود يتولد تلقائيًا؛ أعد فتح النموذج.'));
+  if (!name) errs.push(E('اسم المعدة مطلوب.', 'مثل: حفار كاتربلر 320.'));
+  if (!EQ_KINDS.includes(x.kind)) errs.push(E('نوع المعدة مطلوب.', 'اختر من القائمة.'));
+  if (!['owned', 'rented'].includes(x.own)) errs.push(E('حدد المعدة ملك ولا إيجار.', ''));
+  if (plate && S.equipment.some(q => q.plate === plate)) errs.push(E('رقم اللوحة ' + plate + ' مسجل لمعدة أخرى.', 'تأكد إنها مش نفس المعدة.'));
+  if (x.own === 'rented' && x.supplier && !byCode(S.suppliers, x.supplier)) errs.push(E('المؤجر غير موجود في دليل الموردين.', 'اختره من القائمة أو أضفه أولًا.'));
+  const rate = eqRate(errs, x.rate), tank = eqTank(errs, x.tank);
+  check(errs);
+  const rec = { code, name, kind: x.kind, own: x.own, plate, tank, driver: String(x.driver || '').trim(), rate, status: 'active', createdBy: uid, createdAt: now(S) };
+  if (x.own === 'rented' && x.supplier) rec.supplier = x.supplier;
+  S.equipment.push(rec);
+  log(S, uid, 'إضافة معدة', code, x.kind + ': ' + name + (x.own === 'rented' ? ' (إيجار)' : ' (ملك)'));
+  return rec;
+}
+function updateEquipment(S, uid, code, x) {
+  needPerm(S, uid, 'EQ.manage');
+  const q = byCode(S.equipment || [], code), errs = [];
+  if (!q) throw new VErr([E('المعدة غير موجودة.', '')]);
+  x = x || {};
+  const ch = [], drv = x.driver !== undefined ? String(x.driver).trim() : q.driver;
+  if (drv !== q.driver) ch.push('السائق: ' + (q.driver || '—') + ' ← ' + drv);
+  let rate = q.rate; if (x.rate !== undefined) { rate = eqRate(errs, x.rate); }
+  let tank = q.tank || 0; if (x.tank !== undefined) tank = eqTank(errs, x.tank);
+  if (x.status !== undefined) {
+    if (!['active', 'out'].includes(x.status)) errs.push(E('الحالة غير صحيحة.', 'شغالة أو خارج الخدمة.'));
+    else if (x.status === 'active' && openMNT(S, q.code)) errs.push(E('المعدة عليها أمر صيانة مفتوح (' + openMNT(S, q.code).no + ').', 'ترجع للشغل لما يُقفل أمر الصيانة.'));
+  }
+  check(errs);
+  q.driver = drv;
+  if (tank !== (q.tank || 0)) { ch.push('سعة الخزان: ' + fmtQ(q.tank || 0) + ' ← ' + fmtQ(tank) + ' لتر'); q.tank = tank; }
+  if (rate !== q.rate) { ch.push('تكلفة الساعة: ' + fmt(q.rate) + ' ← ' + fmt(rate)); q.rate = rate; }
+  if (x.status !== undefined && x.status !== q.status && !(x.status === 'active' && q.status === 'down')) { ch.push('الحالة: ' + q.status + ' ← ' + x.status); q.status = x.status; }
+  if (ch.length) log(S, uid, 'تعديل معدة', q.code, ch.join('، '));
+  return q;
+}
+function eqTank(errs, v) {
+  if (v === '' || v === undefined || v === null) return 0;
+  const n = Number(v);
+  if (!isFinite(n) || n < 0 || !Number.isInteger(n)) { errs.push(E('سعة الخزان غير صحيحة.', 'عدد لترات صحيح، مثل 20000، أو اتركها فارغة.')); return 0; }
+  return n;
+}
+// ===== تعبئة المياه والنافطة: كاش على كل نقلة، وتتسوى مرة في الشهر بقيد واحد من خزينة الموقع =====
+const FIL_KINDS = { drink: 'مياه شرب', spray: 'مياه رش', diesel: 'نافطة (ديزل)' };
+const FIL_ACC = '5210', FIL_CASH = '1120';
+function filOpen(S, d) { if (d.status !== 'approved') return false; const m = d.mj && docOf(S, d.mj); return !m || ['rejected', 'reversed', 'cancelled'].includes(m.status); }
+function createFIL(S, uid, x) {
+  needPerm(S, uid, 'FIL.create');
+  const errs = [], project = x.project || S.projects[0].code, q = byCode(S.equipment || [], x.equipment), warnings = [];
+  if (!FIL_KINDS[x.kind]) errs.push(E('نوع التعبئة مطلوب.', 'مياه شرب أو مياه رش أو نافطة.'));
+  if (!q) errs.push(E('الشاحنة أو المعدة مطلوبة.', 'اختر من سجل المعدات في قسم الحركة.'));
+  else if (q.status === 'out') errs.push(E('المعدة ' + q.name + ' خارج الخدمة.', ''));
+  checkWbsCbs(errs, S, project, x.wbs, x.cbs);
+  checkDate(errs, S, x.date);
+  checkQty(errs, x.qty, 'الكمية باللتر');
+  if (q && q.tank && Number(x.qty) > q.tank) errs.push(E('الكمية ' + fmtQ(x.qty) + ' لتر أكبر من سعة خزان ' + q.name + ' (' + fmtQ(q.tank) + ' لتر).', 'اكتب الكمية الفعلية اللي تعبّت.'));
+  checkPrice(errs, x.amount, 'المبلغ المدفوع');
+  const ref = String(x.ref || '').trim(), src = String(x.source || '').trim();
+  if (!ref) errs.push(E('رقم الإيصال مطلوب.', 'اكتب رقم إيصال الكاش من المحطة أو صاحب البير.'));
+  if (!src) errs.push(E('المصدر مطلوب.', 'اسم المحطة أو البير أو صاحب الشاحنة.'));
+  if (ref && src && (S.docs.FIL || []).some(d => d.ref === ref && d.source === src && !['rejected', 'cancelled'].includes(d.status))) errs.push(E('الإيصال ' + ref + ' من ' + src + ' مسجل مسبقًا.', 'نفس الإيصال ما يتسجلش مرتين.'));
+  check(errs);
+  const same = (S.docs.FIL || []).filter(d => d.equipment === q.code && d.date === x.date && !['rejected', 'cancelled'].includes(d.status)).length;
+  if (same >= 3) warnings.push('هذي التعبئة رقم ' + (same + 1) + ' لنفس المعدة في نفس اليوم؛ راجعها قبل الاعتماد.');
+  return newDoc(S, uid, 'FIL', { project, wbs: x.wbs, cbs: x.cbs, kind: x.kind, equipment: q.code, qty: rq(x.qty), total: toM(x.amount), ref, source: src, date: x.date, note: String(x.note || '').trim(), warnings });
+}
+// تسوية شهرية: قيد يومية واحد (مدين مصاريف تشغيل الموقع على كل بند، دائن خزينة الموقع) ويعتمده المدير المالي
+function settleFills(S, uid, x) {
+  needPerm(S, uid, 'MJ.create');
+  x = x || {};
+  const month = String(x.month || ''), errs = [];
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new VErr([E('الشهر غير صحيح.', 'مثل 2026-11.')]);
+  const list = (S.docs.FIL || []).filter(d => d.date.slice(0, 7) === month && filOpen(S, d));
+  const pend = (S.docs.FIL || []).filter(d => d.date.slice(0, 7) === month && d.status === 'submitted');
+  if (pend.length) errs.push(E('فيه ' + pend.length + ' تعبئة لهذا الشهر لسه ما اعتُمدتش: ' + pend.map(d => d.no).join('، ') + '.', 'اعتمدها أو ارفضها قبل التسوية.'));
+  if (!list.length && !pend.length) errs.push(E('ما فيش تعبئات معتمدة غير مسوّاة في ' + month + '.', ''));
+  check(errs);
+  const by = {};
+  list.forEach(d => { const k = d.project + '|' + d.wbs + '|' + d.cbs; by[k] = by[k] || { project: d.project, wbs: d.wbs, cbs: d.cbs, amt: 0 }; by[k].amt += d.total; });
+  const projects = [...new Set(Object.values(by).map(g => g.project))];
+  if (projects.length > 1) throw new VErr([E('التعبئات على أكثر من مشروع.', 'سوِّ كل مشروع لحاله.')]);
+  const total = list.reduce((s, d) => s + d.total, 0), last = month + '-' + String(new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate()).padStart(2, '0');
+  const kinds = Object.keys(FIL_KINDS).map(k => { const n = list.filter(d => d.kind === k); return n.length ? FIL_KINDS[k] + ' ' + n.length : ''; }).filter(Boolean).join('، ');
+  const mj = createMJ(S, uid, { project: projects[0], date: last < today(S) ? last : today(S), memo: 'تسوية تعبئة المياه والنافطة — ' + month + ' (' + kinds + ')',
+    lines: Object.values(by).map(g => ({ acc: FIL_ACC, dr: g.amt / 1000, wbs: g.wbs, cbs: g.cbs })).concat([{ acc: FIL_CASH, cr: total / 1000 }]) });
+  mj.fills = list.map(d => d.no);
+  list.forEach(d => { d.mj = mj.no; });
+  log(S, uid, 'تسوية تعبئة شهرية', mj.no, month + ': ' + list.length + ' تعبئة بقيمة ' + fmt(total) + ' د.ل');
+  return mj;
+}
+function createEQL(S, uid, x) {
+  needPerm(S, uid, 'EQL.create');
+  const errs = [], project = x.project || S.projects[0].code, q = byCode(S.equipment || [], x.equipment);
+  if (!q) errs.push(E('المعدة مطلوبة.', 'اختر المعدة من القائمة.'));
+  else if (q.status === 'down') errs.push(E('المعدة ' + q.name + ' متوقفة للصيانة (' + ((openMNT(S, q.code) || {}).no || '') + ').', 'سجّل التشغيل بعد إقفال أمر الصيانة.'));
+  else if (q.status === 'out') errs.push(E('المعدة ' + q.name + ' خارج الخدمة.', ''));
+  checkWbsCbs(errs, S, project, x.wbs, x.cbs);
+  checkDate(errs, S, x.date);
+  checkQty(errs, x.hours, 'ساعات التشغيل');
+  if (Number(x.hours) > 24) errs.push(E('ساعات التشغيل أكثر من 24 ساعة في اليوم.', 'اكتب ساعات اليوم الواحد بس.'));
+  if (q && S.docs.EQL && S.docs.EQL.some(d => d.equipment === q.code && d.date === x.date && !['rejected', 'cancelled'].includes(d.status))) errs.push(E('مسجلة يومية تشغيل لهذه المعدة في نفس اليوم.', 'كل معدة لها يومية وحدة في اليوم.'));
+  check(errs);
+  const hours = rq(x.hours), total = lineVal(hours, q.rate || 0);
+  return newDoc(S, uid, 'EQL', { project, wbs: x.wbs, cbs: x.cbs, equipment: q.code, hours, rate: q.rate || 0, total, operator: String(x.operator || q.driver || '').trim(), note: String(x.note || '').trim(), date: x.date });
+}
+function createMNT(S, uid, x) {
+  needPerm(S, uid, 'MNT.create');
+  const errs = [], q = byCode(S.equipment || [], x.equipment), desc = String(x.desc || '').trim();
+  if (!q) errs.push(E('المعدة مطلوبة.', 'اختر المعدة من القائمة.'));
+  else if (q.status === 'out') errs.push(E('المعدة خارج الخدمة.', ''));
+  else if (openMNT(S, q.code)) errs.push(E('على المعدة أمر صيانة مفتوح (' + openMNT(S, q.code).no + ').', 'أقفله أولًا أو أضف الملاحظة عليه.'));
+  if (!MNT_KINDS.includes(x.kind)) errs.push(E('نوع الصيانة مطلوب.', 'عطل أو صيانة دورية.'));
+  if (desc.length < 5) errs.push(E('وصف العطل أو الصيانة مطلوب.', 'اكتب شن صاير بالضبط (5 أحرف على الأقل).'));
+  checkDate(errs, S, x.date);
+  check(errs);
+  const d = newDoc(S, uid, 'MNT', { equipment: q.code, kind: x.kind, desc, workshop: String(x.workshop || '').trim(), date: x.date, total: 0 });
+  if (q.status !== 'down') { q.status = 'down'; log(S, uid, 'إيقاف معدة للصيانة', q.code, q.name + ' — ' + d.no); }
+  return d;
+}
+function fleetReport(S, from, to) {
+  const inR = d => (!from || d.date >= from) && (!to || d.date <= to);
+  return (S.equipment || []).map(q => {
+    const logs = (S.docs.EQL || []).filter(d => d.equipment === q.code && d.status === 'approved' && inR(d));
+    const iss = (S.docs.ISS || []).filter(d => d.equipment === q.code && d.status === 'approved' && inR(d));
+    const fuel = {}; iss.forEach(d => d.lines.forEach(l => { const k = l.item; fuel[k] = fuel[k] || { item: k, unit: l.unit, qty: 0, value: 0 }; fuel[k].qty = rq(fuel[k].qty + l.qty); fuel[k].value += l.value; }));
+    const mnt = (S.docs.MNT || []).filter(d => d.equipment === q.code && inR(d));
+    const fills = (S.docs.FIL || []).filter(d => d.equipment === q.code && d.status === 'approved' && inR(d));
+    return { code: q.code, name: q.name, kind: q.kind, status: q.status, own: q.own, hours: rq(logs.reduce((s, d) => s + d.hours, 0)), runCost: logs.reduce((s, d) => s + d.total, 0), days: logs.length,
+      issued: Object.values(fuel), issuedValue: iss.reduce((s, d) => s + d.total, 0), faults: mnt.filter(d => d.kind === 'عطل').length, fills: fills.length, fillQty: rq(fills.reduce((s, d) => s + d.qty, 0)), fillValue: fills.reduce((s, d) => s + d.total, 0), openMnt: (openMNT(S, q.code) || {}).no || null };
+  });
+}
 function createPO(S, uid, x) {
   needPerm(S, uid, 'PO.create');
   const errs = [], pr = docOf(S, x.pr);
@@ -1165,6 +1311,9 @@ function createISS(S, uid, x) {
   const errs = [], project = x.project || S.projects[0].code;
   checkWbsCbs(errs, S, project, x.wbs, x.cbs);
   if (!byCode(S.warehouses, x.warehouse)) errs.push(E('المخزن مطلوب.', 'اختر المخزن الذي ستُصرف منه المواد.'));
+  const eq = x.equipment ? byCode(S.equipment || [], x.equipment) : null;
+  if (x.equipment && !eq) errs.push(E('المعدة ' + x.equipment + ' غير موجودة.', 'اختر المعدة من القائمة.'));
+  if (eq && !String(x.receiver || '').trim()) x.receiver = eq.code + ' — ' + eq.name;
   if (!String(x.receiver || '').trim()) errs.push(E('الجهة المستلمة مطلوبة.', 'اكتب اسم الفريق أو المقاول المستلم.'));
   checkDate(errs, S, x.date);
   const lines = [], seen = {};
@@ -1180,7 +1329,7 @@ function createISS(S, uid, x) {
     lines.push({ item: it.code, unit: it.unit, qty: rq(l.qty), value: 0 });
   });
   check(errs);
-  return newDoc(S, uid, 'ISS', { project, wbs: x.wbs, cbs: x.cbs, warehouse: x.warehouse, receiver: String(x.receiver).trim(), date: x.date, lines, total: 0 });
+  return newDoc(S, uid, 'ISS', Object.assign({ project, wbs: x.wbs, cbs: x.cbs, warehouse: x.warehouse, receiver: String(x.receiver).trim(), date: x.date, lines, total: 0 }, eq ? { equipment: eq.code } : {}));
 }
 
 // ===== المصروفات =====
@@ -1313,6 +1462,7 @@ function approve(S, uid, no) {
     ? post(S, d.no, d.date, [{ acc: '2140', dr: d.total, supplier: d.party, project: d.project }, { acc: '2130', cr: d.total, supplier: d.party, project: d.project }], 'إفراج محتجزات مقاول')
     : post(S, d.no, d.date, [{ acc: '1210', dr: d.total, project: d.project }, { acc: '1220', cr: d.total, project: d.project }], 'إفراج محتجزات لدى المالك');
   if (d.type === 'MJ') d.jv = post(S, d.no, d.date, d.lines.map(l => Object.assign({}, l, { project: l.wbs ? d.project : undefined })), d.memo);
+  if (d.type === 'MNT') { const q = byCode(S.equipment || [], d.equipment); d.approvedBy = uid; if (q && q.status === 'down' && !openMNT(S, q.code, d.no)) { q.status = 'active'; log(S, uid, 'رجوع معدة للشغل', q.code, q.name + ' بعد ' + d.no); } }
   d.approvedBy = uid; d.approvedAt = now(S);
   setStatus(S, uid, d, 'approved', 'اعتماد');
   return d;
@@ -1327,6 +1477,7 @@ function reject(S, uid, no, reason) {
   if (d.createdBy === uid) throw new VErr([E('لا يجوز رفض أو اعتماد مستند أنشأته بنفسك.', '')]);
   needReason(reason);
   setStatus(S, uid, d, 'rejected', 'رفض', reason.trim());
+  if (d.type === 'MNT') { const q = byCode(S.equipment || [], d.equipment); if (q && q.status === 'down' && !openMNT(S, q.code)) q.status = 'active'; }
   return d;
 }
 function cancel(S, uid, no, reason) {
@@ -2864,6 +3015,50 @@ function runTests() {
     eq(c.total, 0); eq(c.warnings.length, 1, 'تنبيه بدون سعر');
     allOk(S);
   });
+  T('قسم الحركة', 'سجل المعدات بكود فريد، يومية تشغيل وحدة في اليوم، والصيانة توقف المعدة لين تتقفل، والوقود يتصرف بإذن صرف مربوط بالمعدة', () => {
+    const S = fresh();
+    S.users.push({ id: 'f1', name: 'مسؤول الحركة', role: 'fleet' });
+    rejects(() => addEquipment(S, 'u1', { code: 'EQ-001', name: 'حفار', kind: 'حفار', own: 'owned' }), 'صلاحية');
+    const q = addEquipment(S, 'f1', { code: 'EQ-001', name: 'حفار كاتربلر 320', kind: 'حفار', own: 'owned', plate: 'P-77', rate: 150, driver: 'سالم' });
+    rejects(() => addEquipment(S, 'f1', { code: 'EQ-001', name: 'آخر', kind: 'حفار', own: 'owned' }), 'مستخدم');
+    rejects(() => addEquipment(S, 'f1', { code: 'EQ-002', name: 'آخر', kind: 'حفار', own: 'owned', plate: 'P-77' }), 'اللوحة');
+    const l = createEQL(S, 'f1', { equipment: 'EQ-001', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-01', hours: 8 });
+    eq(l.total, 1200000); eq(l.operator, 'سالم');
+    rejects(() => createEQL(S, 'f1', { equipment: 'EQ-001', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-01', hours: 2 }), 'نفس اليوم');
+    rejects(() => createEQL(S, 'f1', { equipment: 'EQ-001', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-02', hours: 30 }), '24');
+    rejects(() => approve(S, 'f1', l.no), 'صلاحية'); approve(S, 'u1', l.no);
+    const m = createMNT(S, 'f1', { equipment: 'EQ-001', kind: 'عطل', desc: 'تسريب زيت هيدروليك', date: '2026-11-02' });
+    eq(q.status, 'down');
+    rejects(() => createEQL(S, 'f1', { equipment: 'EQ-001', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-03', hours: 5 }), 'متوقفة');
+    rejects(() => updateEquipment(S, 'f1', 'EQ-001', { status: 'active' }), 'صيانة مفتوح');
+    rejects(() => createMNT(S, 'f1', { equipment: 'EQ-001', kind: 'عطل', desc: 'عطل ثاني', date: '2026-11-02' }), 'مفتوح');
+    approve(S, 'u4', m.no); eq(q.status, 'active');
+    updateEquipment(S, 'u4', 'EQ-001', { driver: 'خالد', rate: 160 }); eq(q.driver, 'خالد'); eq(q.rate, 160000);
+    const r = fleetReport(S).find(x => x.code === 'EQ-001'); eq(r.hours, 8); eq(r.faults, 1); eq(r.openMnt, null);
+    allOk(S);
+  });
+  T('تعبئة المياه والنافطة', 'كل نقلة بإيصال ما يتكررش ولا تتجاوز سعة الخزان، وتتسوى آخر الشهر بقيد واحد من خزينة الموقع، ولو انرفض القيد ترجع التعبئات مفتوحة', () => {
+    const S = fresh();
+    S.users.push({ id: 'f1', name: 'مسؤول الحركة', role: 'fleet' });
+    addEquipment(S, 'f1', { code: 'EQ-001', name: 'شاحنة مياه', kind: 'شاحنة قلاب', own: 'owned', tank: 20000 });
+    rejects(() => createFIL(S, 'f1', { kind: 'spray', equipment: 'EQ-001', qty: 25000, amount: 150, ref: 'R1', source: 'بير الصفصاف', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-03' }), 'سعة');
+    const a = createFIL(S, 'f1', { kind: 'spray', equipment: 'EQ-001', qty: 20000, amount: 150, ref: 'R1', source: 'بير الصفصاف', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-03' });
+    rejects(() => createFIL(S, 'f1', { kind: 'spray', equipment: 'EQ-001', qty: 20000, amount: 150, ref: 'R1', source: 'بير الصفصاف', wbs: 'PRJ-001.01', cbs: 'C-EQP', date: '2026-11-04' }), 'مسجل مسبقًا');
+    const b = createFIL(S, 'f1', { kind: 'drink', equipment: 'EQ-001', qty: 20000, amount: 200, ref: 'R2', source: 'محطة المرج', wbs: 'PRJ-001.00', cbs: 'C-OVH', date: '2026-11-05' });
+    rejects(() => settleFills(S, 'u6', { month: '2026-11' }), 'ما اعتُمدتش');
+    approve(S, 'u1', a.no); approve(S, 'u1', b.no);
+    rejects(() => settleFills(S, 'f1', { month: '2026-11' }), 'صلاحية');
+    const mj = settleFills(S, 'u6', { month: '2026-11' });
+    eq(mj.total, 350000); eq(filOpen(S, a), false);
+    rejects(() => settleFills(S, 'u6', { month: '2026-11' }), 'غير مسوّاة');
+    reject(S, 'u5', mj.no, 'الإيصالات ناقصة'); eq(filOpen(S, a), true);
+    const mj2 = settleFills(S, 'u6', { month: '2026-11' });
+    post(S, 'FUND', '2026-11-01', [{ acc: '1120', dr: 1000000 }, { acc: '3110', cr: 1000000 }], 'تمويل');
+    approve(S, 'u5', mj2.no);
+    eq(accBalance(S, '1120'), 1000000 - 350000);
+    eq(fleetReport(S)[0].fills, 2);
+    allOk(S);
+  });
   T('دورة طلب الشراء', 'رئيس القسم يوقع ← المخزن يأكد عدم التوفر ← الموافقة النهائية حسب المبلغ؛ وما حد يقفز مرحلة', () => {
     const S = fresh();
     S.users.push({ id: 't1', name: 'رئيس الفني', role: 'tech' }, { id: 't2', name: 'مهندس فني', role: 'tech' });
@@ -2926,7 +3121,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  addEquipment, updateEquipment, createEQL, createMNT, createFIL, settleFills, filOpen, FIL_KINDS, fleetReport, openMNT, EQ_KINDS, MNT_KINDS, createPR, estPrice, signPR, prSigner, addDept, setDeptHead, setUserDept, setDeptRole, DEPT_ROLES, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -3024,6 +3219,7 @@ function errBox(e) {
 const VIEWS = [
   ['dash', 'لوحة التحكم', 'الرئيسية'], ['inbox', 'بانتظار اعتمادي', 'الرئيسية'],
   ['pr', 'طلبات الشراء', 'المشتريات والمخازن'], ['po', 'أوامر الشراء', 'المشتريات والمخازن'], ['grn', 'الاستلام', 'المشتريات والمخازن'], ['iss', 'الصرف للموقع', 'المشتريات والمخازن'], ['ob', 'الأرصدة الافتتاحية', 'المشتريات والمخازن'], ['stock', 'المخزون والكميات', 'المشتريات والمخازن'], ['trf', 'التحويلات المخزنية', 'المشتريات والمخازن'],
+  ['fleet', 'قسم الحركة', 'الحركة والمعدات'],
   ['ctr', 'العقود', 'العقود والمستخلصات'], ['cl', 'المستخلصات', 'العقود والمستخلصات'], ['rec', 'التحصيلات من المالك', 'العقود والمستخلصات'], ['co', 'أوامر التغيير', 'العقود والمستخلصات'],
   ['inv', 'فواتير الموردين', 'المالية والمحاسبة'], ['pay', 'المدفوعات', 'المالية والمحاسبة'], ['exp', 'المصروفات المباشرة', 'المالية والمحاسبة'], ['hx', 'المصروفات السابقة (قبل المنظومة)', 'المالية والمحاسبة'], ['mj', 'القيود اليومية', 'المالية والمحاسبة'], ['acct', 'الحسابات والقوائم المالية', 'المالية والمحاسبة'],
   ['codes', 'الأكواد والميزانيات', 'الضبط والرقابة'], ['audit', 'سجل التدقيق', 'الضبط والرقابة'], ['checks', 'المطابقة والاختبارات', 'الضبط والرقابة'], ['users', 'المستخدمون والنسخ الاحتياطية', 'الضبط والرقابة'], ['look', 'الإعدادات: خلفيات الشاشات', 'الضبط والرقابة']
@@ -3031,10 +3227,11 @@ const VIEWS = [
 const ADMIN_V = ['users', 'look'], isAdm = () => !!(REAL && member && member.is_admin);
 // الشاشات حسب الدور: كل مستخدم يشوف شاشات عمله فقط (مسؤول المنظومة والمدير المالي ومدير المشروع والمراجع يشوفوا الكل)
 const ROLE_V = {
-  site: ['dash', 'inbox', 'pr', 'grn', 'iss', 'stock', 'cl'],
+  site: ['dash', 'inbox', 'pr', 'grn', 'iss', 'stock', 'cl', 'fleet'],
+  fleet: ['dash', 'inbox', 'fleet', 'pr', 'stock'],
   proc: ['dash', 'inbox', 'pr', 'po', 'grn', 'stock', 'ctr', 'inv'],
-  store: ['dash', 'inbox', 'pr', 'po', 'grn', 'iss', 'trf', 'ob', 'stock'],
-  acc: ['dash', 'inbox', 'pr', 'po', 'grn', 'inv', 'pay', 'exp', 'hx', 'mj', 'acct', 'rec', 'cl', 'stock', 'trf'],
+  store: ['dash', 'inbox', 'pr', 'po', 'grn', 'iss', 'trf', 'ob', 'stock', 'fleet'],
+  acc: ['dash', 'inbox', 'pr', 'po', 'grn', 'inv', 'pay', 'exp', 'hx', 'mj', 'acct', 'rec', 'cl', 'stock', 'trf', 'fleet'],
   tech: ['dash', 'inbox', 'hx', 'ctr', 'cl', 'co', 'codes', 'stock', 'pr'],
   plan: ['dash', 'pr', 'po', 'stock', 'ctr', 'cl', 'co', 'codes'],
   viewer: ['dash', 'stock', 'ctr', 'cl', 'acct']
@@ -3055,6 +3252,7 @@ const allowedV = h => { if (ADMIN_V.includes(h)) return isAdm(); if (isAdm()) re
 const view = () => { const h = location.hash.slice(1); return VIEWS.some(v => v[0] === h) && allowedV(h) ? h : 'dash'; };
 
 const IC = {
+  fleet: 'M3 18h9a2 2 0 010 4H3a2 2 0 010-4zM4 18v-4h5l2 4M5 14v-3h3l1 3M10 14l4-7 5 2M19 9l2 5h-4z',
   look: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15 9.5a1.5 1.5 0 100-.01', ob: 'M3 7l9-4 9 4v10l-9 4-9-4zM9 12h6M12 9v6', hx: 'M4 4h16v16H4zM8 9h8M8 13h8M8 17h5', att: 'M21 11l-9 9a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8-8',
   dash: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z', inbox: 'M4 4h16v12h-5l-3 3-3-3H4z', pr: 'M6 2h9l5 5v15H6zM14 2v6h6M9 13h8M9 17h6',
   po: 'M3 6h18v12H3zM3 10h18M7 15h4', grn: 'M3 9l9-6 9 6v12H3zM9 21v-7h6v7', iss: 'M4 12h12M12 6l6 6-6 6M20 4v16', exp: 'M12 2v20M17 6H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6',
@@ -3521,8 +3719,14 @@ const COLS = {
   claim: ['المستخلص', d => lnk(d.claim)],
   cat: ['التصنيف', d => esc(d.category)], ctrOpt: ['العقد', d => d.contract ? lnk(d.contract) : '—'], cototal: ['أثر قيمة العقد', d => esc(E.fmt(d.total)), 'n'],
   budtotal: ['أثر الميزانية', d => esc(E.fmt(d.budgetTotal)), 'n'], days: ['أثر المدة (يوم)', d => esc(d.days), 'n'],
-  bank: ['من حساب', d => esc(L('accounts', d.bank).name)], memo: ['البيان', d => esc(d.memo)]
+  bank: ['من حساب', d => esc(L('accounts', d.bank).name)], memo: ['البيان', d => esc(d.memo)],
+  eq: ['المعدة', d => esc(EQN(d.equipment)) + ' <small class="hint">' + esc(d.equipment) + '</small>'], hours: ['الساعات', d => esc(E.fmtQ(d.hours)), 'n'],
+  fkind: ['النوع', d => esc(E.FIL_KINDS[d.kind] || d.kind)], fqty: ['اللترات', d => esc(E.fmtQ(d.qty)), 'n'], fsrc: ['المصدر والإيصال', d => esc(d.source) + ' <small class="hint">' + esc(d.ref) + '</small>'],
+  fset: ['التسوية', d => d.status !== 'approved' ? '—' : E.filOpen(S, d) ? '<span class="chip st-submitted">مش مسوّاة</span>' : lnk(d.mj)],
+  mkind: ['النوع', d => esc(d.kind)], mdesc: ['الوصف', d => esc(d.desc)], oper: ['المشغّل', d => esc(d.operator || '—')]
 };
+const EQN = c => (E.byCode(S.equipment || [], c) || {}).name || c || '—';
+const EQ_ST = { active: ['شغالة', 'st-approved'], down: ['متوقفة صيانة', 'st-rejected'], out: ['خارج الخدمة', 'st-cancelled'] };
 const CST = { Classified: ['مصنّف', 'st-approved'], Question: ['سؤال للمكتب الفني', 'st-submitted'], 'Missing document': ['مستند ناقص', 'st-rejected'] };
 const cstChip = s => CST[s] ? `<span class="chip ${CST[s][1]}">${CST[s][0]}</span>` : '—';
 function table(list, cols) {
@@ -3541,6 +3745,54 @@ R.po = () => docView('PO', 'أوامر الشراء', 'تصدر من طلب مع
 R.grn = () => docView('GRN', 'محاضر الاستلام', 'الاستلام على أمر شراء معتمد فقط، ويعتمده مهندس الموقع. عند الاعتماد يزيد رصيد المخزن ويُرحّل القيد آليًا.', ['no', 'date', 'po', 'sup', 'dn', 'total', 'status', 'act']);
 R.iss = () => docView('ISS', 'أذونات الصرف', 'الصرف للموقع على WBS ونشاط محددين. الرصيد السالب ممنوع، والتكلفة بالمتوسط المرجّح.', ['no', 'date', 'wbs', 'recv', 'items', 'total', 'status', 'act']);
 R.trf = () => docView('TRF', 'التحويلات المخزنية', 'نقل مواد من مخزن لمخزن ثاني، حتى بين المشاريع. أمين المخزن يسجل، ومدير المشروع أو المدير المالي يعتمد. القيمة تنتقل بمتوسط التكلفة، والرصيد ما يطلعش سالب.', ['no', 'date', 'from', 'to', 'items', 'total', 'status', 'act']);
+function filSettlePanel() {
+  const F = (S.docs.FIL || []).filter(d => d.project === PC()), months = [...new Set(F.map(d => d.date.slice(0, 7)))].sort().reverse();
+  if (!months.length) return '';
+  const canS = E.can(S, me, 'MJ.create');
+  const row = m => { const L0 = F.filter(d => d.date.slice(0, 7) === m), open = L0.filter(d => E.filOpen(S, d)), pend = L0.filter(d => d.status === 'submitted'), mjs = [...new Set(L0.filter(d => d.mj && !E.filOpen(S, d)).map(d => d.mj))];
+    const sum = k => money(L0.filter(d => d.kind === k && d.status === 'approved').reduce((s, d) => s + d.total, 0));
+    return `<tr><td><b>${m}</b></td><td class="n">${sum('drink')}</td><td class="n">${sum('spray')}</td><td class="n">${sum('diesel')}</td>
+    <td>${mjs.map(lnk).join(' ') || '—'}</td><td>${pend.length ? `<span class="hint">${pend.length} بانتظار الاعتماد</span>` : ''}${open.length ? (canS && !pend.length ? ` <button class="btn s p" data-filset="${m}">تسوية ${open.length} تعبئة بـ ${money(open.reduce((s, d) => s + d.total, 0))}</button>` : ` <span class="chip st-submitted">${open.length} مش مسوّاة</span>`) : (L0.length && !pend.length ? (mjs.some(n => (E.docOf(S, n) || {}).status === 'submitted') ? '<span class="chip st-submitted">القيد بانتظار اعتماد المدير المالي</span>' : '<span class="chip st-approved">مسوّى</span>') : '')}</td></tr>`; };
+  return `<div class="panel" style="margin:14px 0 22px"><h3 style="margin-top:0">التسوية الشهرية للتعبئة</h3><p class="hint" style="margin-top:0">كل شهر يتسوى بقيد يومية واحد: مدين مصاريف تشغيل الموقع على بند كل تعبئة، ودائن خزينة الموقع. القيد يعتمده المدير المالي، ولو انرفض ترجع التعبئات مفتوحة.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>الشهر</th><th class="n">مياه شرب</th><th class="n">مياه رش</th><th class="n">نافطة</th><th>قيد التسوية</th><th></th></tr></thead><tbody>${months.map(row).join('')}</tbody></table></div><div id="filE"></div></div>`;
+}
+document.addEventListener('click', async e => { const b = e.target.closest('[data-filset]'); if (!b) return; b.disabled = true;
+  try { const no = await exec('settleFills', [{ month: b.dataset.filset }]); save(); render(); toast('انعمل قيد التسوية ' + ((no && no.result) || (typeof no === 'string' ? no : '')) + '، ويستنى اعتماد المدير المالي'); }
+  catch (er) { b.disabled = false; const x = $('#filE'); if (x) x.innerHTML = errBox(er); } });
+document.addEventListener('change', e => { const t = e.target, f = $('#frm'); if (!f || !t.closest('#frm')) return;
+  if (t.dataset.fileq !== undefined) { const o = t.selectedOptions[0]; if (o && o.dataset.tank) f.qty.value = o.dataset.tank; }
+  if (t.dataset.filkind !== undefined) { try { const L1 = JSON.parse($('#filLast').textContent)[t.value] || {}; if (L1.source) f.source.value = L1.source; if (L1.wbs && f.wbs) { f.wbs.value = L1.wbs; } if (L1.cbs && f.cbs) f.cbs.value = L1.cbs; } catch (_) {} } });
+R.fleet = () => {
+  const Q = S.equipment || [], canM = E.can(S, me, 'EQ.manage'), rep = E.fleetReport(S), mon = td().slice(0, 7);
+  const repM = E.fleetReport(S, mon + '-01', mon + '-31'), n = k => Q.filter(q => q.status === k).length;
+  const kpi = (label, val, sub) => `<div class="kpi glass"><div class="kh"><span>${label}</span></div><div><b>${val}</b>${sub ? `<em>${sub}</em>` : ''}</div></div>`;
+  const kinds = E.EQ_KINDS.map(k => `<option>${k}</option>`).join(''), sup = S.suppliers.filter(x => x.status === 'active');
+  const eqRow = q => { const r = rep.find(x => x.code === q.code) || {}, st = EQ_ST[q.status] || ['', ''];
+    return `<tr><td><code>${esc(q.code)}</code></td><td><b>${esc(q.name)}</b><div class="hint">${esc(q.kind)}${q.plate ? ' · لوحة ' + esc(q.plate) : ''}${q.tank ? ' · خزان ' + E.fmtQ(q.tank) + ' لتر' : ''}</div></td>
+    <td>${q.own === 'rented' ? 'إيجار' + (q.supplier ? ' <small class="hint">' + esc(L('suppliers', q.supplier).name) + '</small>' : '') : 'ملك'}</td>
+    <td>${canM ? `<input data-eqdrv="${esc(q.code)}" value="${esc(q.driver || '')}" placeholder="السائق" style="min-width:110px">` : esc(q.driver || '—')}</td>
+    <td class="n">${canM ? `<input data-eqrate="${esc(q.code)}" value="${q.rate ? q.rate / 1000 : ''}" inputmode="decimal" style="width:90px">` : esc(E.fmt(q.rate || 0))}</td>
+    <td><span class="chip ${st[1]}">${st[0]}</span>${r.openMnt ? ' ' + lnk(r.openMnt) : ''}${canM && q.status !== 'down' ? ` <select data-eqst="${esc(q.code)}" style="margin-top:4px"><option value="active"${q.status === 'active' ? ' selected' : ''}>شغالة</option><option value="out"${q.status === 'out' ? ' selected' : ''}>خارج الخدمة</option></select>` : ''}</td>
+    <td class="n">${esc(E.fmtQ(r.hours || 0))}</td><td class="n">${esc(E.fmt(r.runCost || 0))}</td>
+    <td>${(r.issued || []).map(x => esc(E.itemName(S, x.item)) + ': ' + esc(E.fmtQ(x.qty)) + ' ' + esc(x.unit)).join('<br>') || '<span class="hint">—</span>'}</td><td class="n">${esc(r.faults || 0)}</td></tr>`; };
+  return `<div class="bar-h"><div><h2>${icon('fleet', 26)} قسم الحركة</h2><p class="lede" style="margin:0">سجل المعدات والسيارات، ويومية تشغيل كل معدة على بند المشروع، والوقود وقطع الغيار من المخزن، وأوامر الصيانة. المعدة اللي عليها عطل تتوقف لين يتقفل أمر الصيانة.</p></div></div>
+  <div class="kpis">${kpi('المعدات', Q.length, n('active') + ' شغالة')}${kpi('متوقفة للصيانة', n('down'), n('out') + ' خارج الخدمة')}${kpi('ساعات التشغيل هذا الشهر', esc(E.fmtQ(repM.reduce((s, r) => s + r.hours, 0))), 'معتمدة')}${kpi('تكلفة التشغيل هذا الشهر', money(repM.reduce((s, r) => s + r.runCost, 0)), 'تقديرية')}${kpi('صرف المخزن للمعدات هذا الشهر', money(repM.reduce((s, r) => s + r.issuedValue, 0)), 'وقود وقطع غيار')}${kpi('تعبئة المياه والنافطة هذا الشهر', money(repM.reduce((s, r) => s + r.fillValue, 0)), repM.reduce((s, r) => s + r.fills, 0) + ' نقلة')}</div>
+  <div class="panel" style="margin-bottom:18px"><h3 style="margin-top:0">سجل المعدات والسيارات (${Q.length})</h3>
+  ${Q.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>المعدة</th><th>الملكية</th><th>السائق</th><th class="n">تكلفة الساعة</th><th>الحالة</th><th class="n">الساعات</th><th class="n">تكلفة التشغيل</th><th>صرف المخزن</th><th class="n">الأعطال</th></tr></thead><tbody>${Q.map(eqRow).join('')}</tbody></table></div>` : '<p class="hint">ما فيش معدات بعد.</p>'}
+  <div id="eqE"></div>
+  ${canM ? `<details style="margin-top:10px"${Q.length ? '' : ' open'}><summary style="cursor:pointer;min-height:32px;font-weight:600">+ إضافة معدة أو سيارة</summary>
+  <form id="eqF" novalidate><div class="f" style="margin-top:10px"><label>الكود <small class="hint">(تلقائي)</small><input name="code" dir="ltr" readonly value="${esc(nextSeq(Q, /^EQ-(\d{3})$/, 3, 'EQ-'))}"></label>
+  <label>النوع<select name="kind">${kinds}</select></label><label>الاسم والموديل<input name="name" placeholder="مثل: حفار كاتربلر 320"></label><label>رقم اللوحة أو الشاصي<input name="plate" dir="ltr"></label>
+  <label>الملكية<select name="own"><option value="owned">ملك الشركة</option><option value="rented">إيجار</option></select></label><label>المؤجر <small class="hint">(لو إيجار)</small><select name="supplier"><option value="">—</option>${opts(sup)}</select></label>
+  <label>السائق أو المشغّل<input name="driver"></label><label>تكلفة الساعة (د.ل) <small class="hint">(للتقارير)</small><input name="rate" inputmode="decimal"></label><label>سعة الخزان باللتر <small class="hint">(لشاحنات المياه)</small><input name="tank" inputmode="numeric" placeholder="مثل 20000"></label></div>
+  <p><button class="btn p" type="submit">إضافة المعدة</button></p></form></details>` : ''}</div>
+  ${docSection('EQL', 'يوميات التشغيل', ['no', 'date', 'eq', 'hours', 'oper', 'wbs', 'total', 'status', 'act'])}
+  ${docSection('MNT', 'أوامر الصيانة والأعطال', ['no', 'date', 'eq', 'mkind', 'mdesc', 'status', 'act'])}
+  ${docSection('FIL', 'تعبئة المياه والنافطة (كاش)', ['no', 'date', 'fkind', 'eq', 'fqty', 'fsrc', 'total', 'status', 'fset', 'act'])}
+  ${filSettlePanel()}
+  <h3 style="margin-top:26px">الوقود وقطع الغيار</h3><p class="hint">تتصرف من المخزن بـ«إذن صرف» عادي يسجله أمين المخزن، ويختار فيه المعدة. الكمية تنخصم من المخزون والتكلفة تنحسب على بند المشروع.${E.can(S, me, 'ISS.create') ? ' <button class="btn s" data-new="ISS">+ إذن صرف لمعدة</button>' : ''}</p>
+  ${(() => { const l = (S.docs.ISS || []).filter(d => d.equipment).filter(inP).slice().reverse(); return l.length ? table(l, ['no', 'date', 'eq', 'items', 'total', 'status', 'act']) : '<div class="panel hint">ما فيش صرف للمعدات بعد.</div>'; })()}`;
+};
 R.ob = () => docView('OB', 'الأرصدة الافتتاحية للمخازن', 'جرد أول لكل مخزن مرة واحدة: الكمية من كشف الجرد الموقّع، والسعر إن وُجد. يدخل الرصيد بعد اعتماد المدير المالي. الأصناف بدون سعر قيمتها صفر لين تُسعّر.', ['no', 'date', 'wh', 'hxref', 'nl', 'total', 'att', 'status', 'act']);
 R.hx = () => {
   const L0 = S.docs.HX || [], live = L0.filter(d => !['cancelled', 'rejected'].includes(d.status)), by = k => live.filter(d => d.cstatus === k), sum = l => l.reduce((s, d) => s + d.total, 0);
@@ -3724,6 +3976,10 @@ function openDoc(no, errHtml) {
   { const pj = E.docProject(S, d); if (pj && S.projects.length > 1) meta.push(['المشروع', esc(pj) + ' — ' + esc((E.byCode(S.projects, pj) || {}).name || '')]); }
   if (d.deliveryNote) meta.push(['إذن تسليم المورد', esc(d.deliveryNote)]);
   if (d.receiver) meta.push(['الجهة المستلمة', esc(d.receiver)]);
+  if (d.equipment) meta.push(['المعدة', esc(d.equipment) + ' — ' + esc(EQN(d.equipment))]);
+  if (t === 'EQL') meta.push(['ساعات التشغيل', esc(E.fmtQ(d.hours))], ['تكلفة الساعة', money(d.rate)], ['التكلفة التقديرية', money(d.total)], ['المشغّل', esc(d.operator || '—')]);
+  if (t === 'FIL') meta.push(['النوع', esc(E.FIL_KINDS[d.kind])], ['الكمية', esc(E.fmtQ(d.qty)) + ' لتر'], ['المصدر', esc(d.source)], ['رقم الإيصال', esc(d.ref)], ['التسوية', d.mj && !E.filOpen(S, d) ? lnk(d.mj) : 'لسه ما تسوّتش']);
+  if (t === 'MNT') meta.push(['النوع', esc(d.kind)], ['الوصف', esc(d.desc)], ['الورشة', esc(d.workshop || '—')]);
   if (t === 'INV') meta.push(['رقم فاتورة المورد', esc(d.invoiceNo)], ['تاريخ الاستحقاق', esc(d.due)], ['المتبقي المستحق', d.status === 'approved' ? money(E.outstanding(S, d.no)) : '—']);
   if (t === 'SC' || t === 'OC') meta.push([t === 'SC' ? 'مقاول الباطن' : 'المالك', esc(t === 'SC' ? L('suppliers', d.party).name : d.client)], ['موضوع العقد', esc(d.title)], ['رقم العقد الورقي', esc(d.ref)], ['نسبة المحتجزات', esc(d.retention) + '٪']);
   if (t === 'CL' || t === 'OCL') { const c = E.docOf(S, d.contract); meta.push(['العقد', lnk(d.contract) + ' · ' + esc(c.title)], [t === 'CL' ? 'مقاول الباطن' : 'المالك', esc(t === 'CL' ? L('suppliers', d.party).name : c.client)], ['رقم المستخلص', esc(d.no_seq)], ['المتبقي المستحق', d.status === 'approved' ? money(E.outstanding(S, d.no)) : '—']); }
@@ -3739,7 +3995,7 @@ function openDoc(no, errHtml) {
       ['WBS', d.wbs ? esc(d.wbs) + ' — ' + esc(L('wbs', d.wbs).name) : '—'], ['النشاط', d.act ? esc(d.act) + ' — ' + esc(L('cbs', d.act).name) : '—'], ['المورد ERP', d.res ? esc(d.res) + ' — ' + esc(rn(d.res)) : '—'], ['التصنيف', cstChip(d.cstatus)], ['ملاحظات / سؤال', esc(d.remarks || '—')]); }
   if (t === 'EXP' && d.bank) meta.push(['دُفع من', esc(L('accounts', d.bank).name)]);
   if (d.account) meta.push(['الحساب', esc(d.account) + ' — ' + esc(L('accounts', d.account).name)], ['المستفيد', esc(d.payee)], ['رقم الفاتورة', esc(d.invoiceNo)]);
-  if ((d.note || d.desc) && t !== 'HX') meta.push(['ملاحظات', esc(d.note || d.desc)]);
+  if ((d.note || d.desc) && !['HX', 'MNT'].includes(t)) meta.push(['ملاحظات', esc(d.note || d.desc)]);
   let lines = '';
   if (t === 'SC' || t === 'OC') { const cum = E.lastCum(S, t === 'SC' ? 'CL' : 'OCL', d.no);
     lines = `<div class="scroll"><table class="stack"><thead><tr><th>البند</th><th class="n">الكمية</th><th class="n">سعر الوحدة</th><th class="n">القيمة</th><th class="n">المنفذ تراكميًا</th></tr></thead><tbody>${d.lines.map((l, i) => `<tr><td>${esc(l.desc)}</td><td class="n">${esc(E.fmtQ(l.qty))} ${esc(l.unit)}</td><td class="n">${esc(E.fmt(l.rate))}</td><td class="n">${esc(E.fmt(l.value))}</td><td class="n">${esc(E.fmtQ(cum[i] || 0))}</td></tr>`).join('')}<tr class="tot"><td data-l="" colspan="3">قيمة العقد</td><td class="n">${esc(E.fmt(d.total))}</td><td></td></tr></tbody></table></div>`; }
@@ -3776,7 +4032,7 @@ function openDoc(no, errHtml) {
   } else if (t === 'PR' && d.status === 'submitted' && d.stage === 'final' && u && u.role === 'pm' && d.total > E.PR_PM_LIMIT) acts.push(`<span class="hint">قيمة الطلب أكبر من ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل؛ الموافقة النهائية للمدير المالي.</span>`);
   else if (d.status === 'submitted' && E.can(S, me, t + '.approve')) {
     if (d.createdBy === me) acts.push('<span class="hint">أنشأت هذا المستند، لذلك لا يمكنك اعتماده.</span>');
-    else acts.push('<button class="btn p" data-act="approve">اعتماد</button>', '<button class="btn r" data-act="reject">رفض</button>');
+    else acts.push(`<button class="btn p" data-act="approve">${t === 'MNT' ? 'إقفال: المعدة تصلحت' : 'اعتماد'}</button>`, '<button class="btn r" data-act="reject">رفض</button>');
   } else if (d.status === 'submitted') acts.push(`<span class="hint">ينتظر اعتماد: ${E.PERM[t + '.approve'].map(r => E.ROLES[r]).join(' أو ')}.</span>`);
   if ((['PR', 'PO', 'SC', 'OC'].includes(t) && ['submitted', 'approved'].includes(d.status) || ['CO', 'OB', 'HX', 'TRF'].includes(t) && d.status === 'submitted') && E.can(S, me, t + '.cancel')) acts.push('<button class="btn" data-act="cancel">إلغاء</button>');
   if (['GRN', 'ISS', 'EXP', 'INV', 'PAY', 'MJ', 'CL', 'OCL', 'REC', 'RR', 'TRF'].includes(t) && d.status === 'approved' && E.can(S, me, t + '.reverse')) acts.push(`<button class="btn" data-act="reverse">${t === 'TRF' ? 'عكس التحويل' : 'عكس محاسبي'}</button>`);
@@ -3893,6 +4149,28 @@ const hxCodeFields = (d) => { resDL(); d = d || {}; return `<label>WBS<select na
   <label>حالة التصنيف<select name="cstatus">${E.HX_STATUS.map(s => `<option value="${s}"${s === (d.cstatus || 'Question') ? ' selected' : ''}>${CST[s][0]}</option>`).join('')}</select></label>
   <label style="grid-column:1/-1">ملاحظات / السؤال للمكتب الفني<input name="remarks" value="${esc(d.remarks || '')}"></label>`; };
 const FORMS = {
+  FIL: () => { const qs = (S.equipment || []).filter(q => q.status !== 'out');
+    if (!qs.length) return '<p class="hint">سجّل الشاحنات والمعدات في قسم الحركة أولًا.</p>';
+    const b0 = S.budgets.find(b => b.project === PC()) || {}, last = k => (S.docs.FIL || []).filter(d => d.kind === k && d.project === PC()).slice(-1)[0] || { wbs: b0.wbs, cbs: b0.cbs }, l0 = last('spray');
+    return `<div class="f"><label>النوع<select name="kind" data-filkind>${Object.entries(E.FIL_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+    <label>الشاحنة أو المعدة<select name="equipment" data-fileq>${qs.map(q => `<option value="${esc(q.code)}" data-tank="${q.tank || ''}">${esc(q.code)} — ${esc(q.name)}${q.tank ? ' (' + E.fmtQ(q.tank) + ' لتر)' : ''}</option>`).join('')}</select></label>${dateIn()}
+    <label>الكمية باللتر<input name="qty" inputmode="decimal" value="${qs[0].tank || ''}"></label><label>المبلغ المدفوع كاش (د.ل)<input name="amount" inputmode="decimal"></label>
+    <label>المصدر <small class="hint">(المحطة أو البير)</small><input name="source" value="${esc(l0.source || '')}"></label><label>رقم الإيصال<input name="ref"></label>
+    ${wbsSel(l0.wbs)}${cbsSel(l0.cbs)}</div>
+    <p class="hint">الدفع كاش من خزينة الموقع، وما يتسجلش قيد على كل نقلة. آخر الشهر المحاسب يسوّي كل التعبئات المعتمدة بقيد واحد، ويعتمده المدير المالي.</p>
+    <script type="application/json" id="filLast">${JSON.stringify({ drink: last('drink'), spray: l0, diesel: last('diesel') }).replace(/</g, '\\u003c')}<\/script>`; },
+  EQL: () => { const qs = (S.equipment || []).filter(q => q.status === 'active'), bl = S.budgets.find(b => b.project === PC() && /EQP|معد/.test(b.cbs + ' ' + L('cbs', b.cbs).name)) || {};
+    if (!qs.length) return '<p class="hint">ما فيش معدات شغالة. أضف المعدات من شاشة قسم الحركة أولًا.</p>';
+    return `<div class="f"><label>المعدة<select name="equipment">${qs.map(q => `<option value="${esc(q.code)}">${esc(q.code)} — ${esc(q.name)}</option>`).join('')}</select></label>${dateIn()}
+    <label>ساعات التشغيل<input name="hours" inputmode="decimal" placeholder="مثل 8"></label><label>المشغّل <small class="hint">(اختياري، الافتراضي السائق)</small><input name="operator"></label>
+    ${wbsSel(bl.wbs)}${cbsSel(bl.cbs || 'C-EQP')}<label style="grid-column:span 2">الشغل اللي دارته<input name="note" placeholder="مثل: حفر أساسات المدرج الشرقي"></label></div>
+    <p class="hint">التكلفة = الساعات × تكلفة ساعة المعدة. هذي تكلفة تقديرية للتقارير، وفاتورة الإيجار أو المصروف الفعلي يتسجل في الفواتير أو المصروفات.</p>`; },
+  MNT: () => { const qs = (S.equipment || []).filter(q => q.status !== 'out' && !E.openMNT(S, q.code));
+    if (!qs.length) return '<p class="hint">ما فيش معدات متاحة لأمر صيانة جديد.</p>';
+    return `<div class="f"><label>المعدة<select name="equipment">${qs.map(q => `<option value="${esc(q.code)}">${esc(q.code)} — ${esc(q.name)}</option>`).join('')}</select></label>
+    <label>النوع<select name="kind">${E.MNT_KINDS.map(k => `<option>${k}</option>`).join('')}</select></label>${dateIn()}<label>الورشة أو الفني <small class="hint">(اختياري)</small><input name="workshop"></label>
+    <label style="grid-column:span 2">وصف العطل أو الصيانة<input name="desc" placeholder="مثل: تسريب زيت هيدروليك في الذراع"></label></div>
+    <p class="hint">المعدة تتوقف من لحظة الحفظ، وما تقبلش يومية تشغيل لين مدير المشروع أو المدير المالي يقفل الأمر. قطع الغيار تتصرف من المخزن بإذن صرف مربوط بالمعدة.</p>`; },
   OB: () => `<div class="f"><label>المخزن<select name="warehouse">${opts(S.warehouses)}</select></label><label>رقم كشف الجرد<input name="ref" placeholder="مثل: V-ALL-MASTER-001"></label>${dateIn()}<label>ملاحظات<input name="note"></label></div>
     <div id="lines">${obLine()}</div><p><button type="button" class="btn s" data-addline="OB">+ إضافة صنف</button></p>`,
   HX: () => `<div class="f">${dateIn()}<label>الرقم الإشاري<input name="ref" dir="ltr" placeholder="STAD-LP-2611-006"></label><label style="grid-column:span 2">الوصف<input name="desc"></label>
@@ -3910,7 +4188,7 @@ const FORMS = {
     return `<div class="f"><label>أمر الشراء المعتمد<select name="po">${pos.map(p => `<option value="${esc(p.no)}">${esc(p.no)} — ${esc(L('suppliers', p.supplier).name)}</option>`).join('')}</select></label>
     <label>المخزن<select name="warehouse">${opts(S.warehouses)}</select></label><label>رقم إذن تسليم المورد<input name="deliveryNote"></label>${dateIn()}</div><div id="lines"></div>`; },
   ISS: () => `<p class="hint" id="idefH"></p><div class="f">${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}<label>المخزن<select name="warehouse">${opts(S.warehouses)}</select></label>
-    <label>الجهة المستلمة<input name="receiver" placeholder="مثل: فريق الخرسانة"></label>${dateIn()}</div><p class="hint" id="avl"></p>
+    <label>الجهة المستلمة<input name="receiver" placeholder="مثل: فريق الخرسانة"></label>${(S.equipment || []).length ? `<label>للمعدة <small class="hint">(وقود أو قطع غيار)</small><select name="equipment"><option value="">— مش لمعدة —</option>${S.equipment.filter(q => q.status !== 'out').map(q => `<option value="${esc(q.code)}">${esc(q.code)} — ${esc(q.name)}</option>`).join('')}</select></label>` : ''}${dateIn()}</div><p class="hint" id="avl"></p>
     <div id="lines">${itemLine('ISS')}</div><p><button type="button" class="btn s" data-addline="ISS">+ إضافة صنف</button></p>`,
   EXP: () => `<div class="f">${wbsSel('PRJ-001.00')}${cbsSel('C-OVH')}<label>حساب المصروف<select name="account">${opts(S.accounts.filter(a => a.manual && a.type === 'exp'))}</select></label><label>يُدفع من<select name="bank">${opts(S.accounts.filter(a => a.bank), '1110', a => a.name + ' — رصيد ' + E.fmt(E.accBalance(S, a.code)))}</select></label>
     <label>المبلغ (د.ل)<input name="amount" inputmode="decimal"></label><label>المستفيد<input name="payee"></label><label>رقم الفاتورة<input name="invoiceNo"></label>
@@ -4071,6 +4349,12 @@ function projectsPanel() {
   <p><button class="btn p" type="submit">إنشاء المشروع</button></p></form></details>` : ''}</div>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-cp]'); if (b) setCP(b.dataset.cp); });
+document.addEventListener('submit', async e => { if (!e.target || e.target.id !== 'eqF') return; e.preventDefault(); const el = e.target.elements;
+  try { await exec('addEquipment', [{ code: el.code.value, kind: el.kind.value, name: el.name.value, plate: el.plate.value, own: el.own.value, supplier: el.supplier.value, driver: el.driver.value, rate: el.rate.value, tank: el.tank.value }]); save(); render(); toast('تمت إضافة المعدة'); }
+  catch (er) { const x = $('#eqE'); if (x) x.innerHTML = errBox(er); } }, true);
+document.addEventListener('change', async e => { const t = e.target, c = t.dataset && (t.dataset.eqdrv || t.dataset.eqrate || t.dataset.eqst); if (!c) return;
+  const x = t.dataset.eqdrv ? { driver: t.value } : t.dataset.eqrate ? { rate: t.value } : { status: t.value };
+  try { await exec('updateEquipment', [c, x]); save(); render(); toast('تم الحفظ'); } catch (er) { const b = $('#eqE'); if (b) b.innerHTML = errBox(er); } });
 // ===== ترتيب المنظومة: قائمة فحص تبين شن ناقص باش كل قسم يشتغل دوره =====
 function orgChecks() {
   const deps = S.departments || [], keep = ['pm', 'fm', 'aud'], C = [];
@@ -4516,8 +4800,8 @@ document.addEventListener('change', e => {
   if (t.name === 'po' && form === 'GRN') grnWh();
   if (t.name === 'claim' && form === 'REC') { const v = E.docOf(S, t.value); $('#frm').amount.value = (E.payable(v) - E.paidOn(S, v.no, ['approved', 'submitted'])) / 1000; }
   if (t.id === 'ledAcc') { acctAcc = t.value; render(); }
-  if (form === 'MD' && (t.name === 'kind' || t.name === 'wh')) mdKind();
-  if (t.name === 'kind') { const k = t.value; $('#frm').code.placeholder = E.MD[k].ex; document.querySelectorAll('.itm').forEach(x => x.style.display = k === 'item' ? '' : 'none'); document.querySelectorAll('.whp').forEach(x => x.style.display = k === 'warehouse' ? '' : 'none'); }
+  if (form === 'MD' && t.closest('#frm') && (t.name === 'kind' || t.name === 'wh')) mdKind();
+  if (t.name === 'kind' && form === 'MD' && t.closest('#frm')) { const k = t.value; $('#frm').code.placeholder = E.MD[k].ex; document.querySelectorAll('.itm').forEach(x => x.style.display = k === 'item' ? '' : 'none'); document.querySelectorAll('.whp').forEach(x => x.style.display = k === 'warehouse' ? '' : 'none'); }
   if (form === 'TRF' && t.name === 'from') { const b = $('#lines'); if (b) b.innerHTML = itemLine('TRF'); }
 });
 document.addEventListener('change', e => { if (e.target.closest('#blines')) lineTotal(); });
@@ -4544,6 +4828,7 @@ document.addEventListener('submit', e => {
     saveIdef(n).then(() => { toast('تم حفظ البند الافتراضي للصنف ' + it.code); render(); const d = document.querySelector('#idefF'); if (d) d.closest('details').open = true; }).catch(x => { $('#idefE').innerHTML = '<span class="errs">' + esc('تعذر الحفظ: ' + x.message) + '</span>'; }); return; }
   if (f.id === 'prjF' || f.id === 'newPrjF' || f.id === 'depF') return setupAct(null, f);
   if (f.id === 'budF') return setupAct(null, f);
+  if (f.id === 'eqF') return;
   submitForm();
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ov').classList.contains('on')) closeOv(); });
