@@ -622,7 +622,7 @@ details summary{font-weight:600}
 // ===== ثوابت =====
 const ROLES = { site: 'مهندس موقع', proc: 'مسؤول مشتريات', store: 'أمين مخزن', pm: 'مدير المشروع', fm: 'المدير المالي', acc: 'محاسب', tech: 'المهندس الفني', plan: 'مهندس تخطيط', aud: 'مراجع مالي', viewer: 'مطّلع (قراءة فقط)' };
 const PERM = {
-  'PR.create': ['site'], 'PR.approve': ['pm'], 'PR.cancel': ['pm'],
+  'PR.create': ['site', 'tech', 'plan', 'store', 'proc', 'acc', 'pm', 'fm'], 'PR.approve': ['pm', 'fm'], 'PR.cancel': ['pm', 'fm'], 'PR.store': ['store'],
   'PO.create': ['proc'], 'PO.approve': ['pm', 'fm'], 'PO.cancel': ['fm'],
   'GRN.create': ['store'], 'GRN.approve': ['site'], 'GRN.reverse': ['fm'],
   'ISS.create': ['store'], 'ISS.approve': ['pm'], 'ISS.reverse': ['fm'],
@@ -975,6 +975,9 @@ function createPR(S, uid, x) {
   const errs = [], project = x.project || S.projects[0].code;
   checkWbsCbs(errs, S, project, x.wbs, x.cbs);
   checkDate(errs, S, x.date);
+  const dep = S.prFlow ? byCode(S.departments || [], x.dept) : null;
+  if (S.prFlow && !dep) errs.push(E('القسم الطالب مطلوب.', 'اختر القسم اللي يطلب المواد؛ رئيسه هو اللي يوقع أولًا.'));
+  else if (dep && !user(S, dep.head)) errs.push(E('القسم ' + dep.name + ' ما عندهش رئيس قسم.', 'اطلب من الإدارة تحديد رئيس القسم من شاشة الأكواد.'));
   const lines = [], seen = {};
   if (!x.lines || !x.lines.length) errs.push(E('الطلب لا يحتوي على أي بند.', 'أضف صنفًا واحدًا على الأقل.'));
   (x.lines || []).forEach((l, i) => {
@@ -996,7 +999,65 @@ function createPR(S, uid, x) {
   budgetCheck(errs, S, project, x.wbs, x.cbs, total, 'إجمالي الطلب التقديري');
   check(errs);
   lines.forEach(l => { const it = byCode(S.items, l.item); if (!it.unit) { it.unit = l.unit; log(S, uid, 'تحديد وحدة صنف', it.code, it.name + ': ' + l.unit); } });
-  return newDoc(S, uid, 'PR', { project, wbs: x.wbs, cbs: x.cbs, date: x.date, note: x.note || '', lines, total, warnings });
+  const flow = dep ? { dept: dep.code, stage: dep.head === uid ? 'store' : 'dept', signs: dep.head === uid ? [{ stage: 'dept', by: uid, at: now(S), note: 'الطالب هو رئيس القسم' }] : [] } : {};
+  return newDoc(S, uid, 'PR', Object.assign({ project, wbs: x.wbs, cbs: x.cbs, date: x.date, note: x.note || '', lines, total, warnings }, flow));
+}
+
+// ===== دورة توقيع طلب الشراء: رئيس القسم ← تأكيد المخزن ← الموافقة النهائية حسب المبلغ =====
+const PR_PM_LIMIT = 100000000; // 100,000 د.ل: فوقها الموافقة النهائية للمدير المالي
+const PR_STAGES = { dept: 'توقيع رئيس القسم', store: 'تأكيد المخزن (المادة غير متوفرة)', final: 'الموافقة النهائية' };
+function stockAll(S, item) { return rq(Object.keys(S.stock).filter(k => k.endsWith('|' + item)).reduce((s, k) => s + S.stock[k].qty, 0)); }
+function prSigner(S, d, uid) {
+  if (!d || d.type !== 'PR' || d.status !== 'submitted' || !d.stage) return false;
+  if (d.stage === 'dept') { const dep = byCode(S.departments || [], d.dept); return !!dep && dep.head === uid && d.createdBy !== uid; }
+  if (d.stage === 'store') return can(S, uid, 'PR.store') && d.createdBy !== uid && !(d.signs || []).some(x => x.by === uid);
+  return false;
+}
+function signPR(S, uid, no, x) {
+  const d = docOf(S, no);
+  if (!d || d.type !== 'PR') throw new VErr([E('طلب الشراء غير موجود.', '')]);
+  if (d.status !== 'submitted' || !d.stage || d.stage === 'final') throw new VErr([E('الطلب مش في مرحلة توقيع.', d.stage === 'final' ? 'الطلب ينتظر الموافقة النهائية.' : '')]);
+  if (!user(S, uid)) throw new VErr([E('مستخدم غير معروف.', '')]);
+  if (!prSigner(S, d, uid)) {
+    if (d.stage === 'dept') throw new VErr([E('التوقيع في هذه المرحلة لرئيس القسم الطالب فقط.', 'رئيس القسم: ' + ((user(S, (byCode(S.departments || [], d.dept) || {}).head) || {}).name || 'غير محدد') + '.')]);
+    throw new VErr([E('تأكيد المخزن لأمين المخزن فقط، وما يكونش هو نفسه الطالب.', '')]);
+  }
+  x = x || {};
+  const note = String(x.note || '').trim(), sign = { stage: d.stage, by: uid, at: now(S), note };
+  if (d.stage === 'store') {
+    sign.stock = d.lines.map(l => ({ item: l.item, avail: stockAll(S, l.item) }));
+    const have = sign.stock.filter(r => r.avail > 0);
+    if (have.length && note.length < 5) throw new VErr([E('فيه أصناف موجودة في المخزن: ' + have.map(r => itemName(S, r.item) + ' (' + fmtQ(r.avail) + ')').join('، ') + '.', 'إذا لازم الشراء رغم الرصيد، اكتب السبب في الملاحظة (مثلًا: الرصيد محجوز أو غير كافٍ)؛ وإلا ارفض الطلب واصرف من المخزن.')]);
+  }
+  (d.signs = d.signs || []).push(sign);
+  const from = d.stage; d.stage = from === 'dept' ? 'store' : 'final';
+  d.history.push({ at: now(S), user: uid, action: PR_STAGES[from], from: d.status, to: d.status, reason: note || null });
+  log(S, uid, PR_STAGES[from], d.no, note);
+  return d;
+}
+function addDept(S, uid, x) {
+  needPerm(S, uid, 'MD.create');
+  const errs = [], code = String(x.code || '').trim().toUpperCase(), name = String(x.name || '').trim();
+  S.departments = S.departments || [];
+  if (!/^DEP-\d{2}$/.test(code)) errs.push(E('صيغة كود القسم غير صحيحة.', 'مثل DEP-01.'));
+  else if (byCode(S.departments, code)) errs.push(E('الكود ' + code + ' مستخدم مسبقًا.', 'اختر كودًا آخر.'));
+  if (!name) errs.push(E('اسم القسم مطلوب.', 'مثل: القسم الفني، الكهرباء، الإدارة.'));
+  else if (S.departments.some(d => d.name === name)) errs.push(E('يوجد قسم بنفس الاسم.', ''));
+  if (!user(S, x.head)) errs.push(E('رئيس القسم مطلوب.', 'اختر رئيس القسم من المستخدمين.'));
+  check(errs);
+  const rec = { code, name, head: x.head, status: 'active', createdBy: uid, createdAt: now(S) };
+  S.departments.push(rec); S.prFlow = true;
+  log(S, uid, 'إضافة قسم', code, name + ' — رئيس القسم: ' + user(S, x.head).name);
+  return rec;
+}
+function setDeptHead(S, uid, code, head) {
+  needPerm(S, uid, 'MD.create');
+  const d = byCode(S.departments || [], code);
+  if (!d) throw new VErr([E('القسم غير موجود.', '')]);
+  if (!user(S, head)) throw new VErr([E('رئيس القسم مطلوب.', 'اختر من المستخدمين.')]);
+  const before = (user(S, d.head) || {}).name || '—'; d.head = head;
+  log(S, uid, 'تغيير رئيس قسم', code, d.name + ': ' + before + ' ← ' + user(S, head).name);
+  return d;
 }
 
 // ===== أمر الشراء =====
@@ -1124,6 +1185,8 @@ function approve(S, uid, no) {
   const u = user(S, uid), lim = (LIMITS[d.type + '.approve'] || {})[u.role];
   if (lim !== undefined && d.total > lim) throw new VErr([E('قيمة المستند (' + fmt(d.total) + ' د.ل) تتجاوز حد اعتمادك (' + fmt(lim) + ' د.ل).', 'يحتاج اعتماد المدير المالي.')]);
   const errs = [];
+  if (d.type === 'PR' && d.stage && d.stage !== 'final') throw new VErr([E('الطلب لسه ما كملش التوقيعات: ينتظر ' + PR_STAGES[d.stage] + '.', 'الموافقة النهائية تكون بعد توقيع رئيس القسم وتأكيد المخزن.')]);
+  if (d.type === 'PR' && d.stage === 'final' && u.role === 'pm' && d.total > PR_PM_LIMIT) throw new VErr([E('قيمة الطلب (' + fmt(d.total) + ' د.ل) أكبر من حد موافقة مدير المشروع (' + fmt(PR_PM_LIMIT) + ' د.ل).', 'الموافقة النهائية على هذا الطلب للمدير المالي.')]);
   if (d.type === 'PR') budgetCheck(errs, S, d.project, d.wbs, d.cbs, d.total, 'إجمالي الطلب');
   if (d.type === 'PO') {
     const pr = docOf(S, d.pr);
@@ -1224,7 +1287,7 @@ function needReason(reason) {
 }
 function reject(S, uid, no, reason) {
   const d = docOf(S, no);
-  needPerm(S, uid, d.type + '.approve');
+  if (!(d && d.type === 'PR' && d.stage && d.stage !== 'final' && prSigner(S, d, uid))) needPerm(S, uid, d.type + '.approve');
   if (d.status !== 'submitted') throw new VErr([E('لا يمكن رفض مستند حالته "' + STATUS[d.status] + '".', '')]);
   if (d.createdBy === uid) throw new VErr([E('لا يجوز رفض أو اعتماد مستند أنشأته بنفسك.', '')]);
   needReason(reason);
@@ -2178,7 +2241,9 @@ function pendingFor(S, uid) {
   const u = user(S, uid); if (!u) return [];
   const out = [];
   Object.keys(S.docs).forEach(t => S.docs[t].forEach(d => {
-    if (d.status === 'submitted' && can(S, uid, t + '.approve') && d.createdBy !== uid) out.push(d);
+    if (t === 'PR' && d.stage && d.stage !== 'final') { if (prSigner(S, d, uid)) out.push(d); return; }
+    const lim = t === 'PR' && d.stage === 'final' && u.role === 'pm' ? PR_PM_LIMIT : (LIMITS[t + '.approve'] || {})[u.role];
+    if (d.status === 'submitted' && can(S, uid, t + '.approve') && d.createdBy !== uid && !(lim !== undefined && d.total > lim)) out.push(d);
   }));
   return out;
 }
@@ -2261,8 +2326,9 @@ function runTests() {
   });
   T('دورة كاملة', 'البيانات التجريبية (سيناريو الملعب) متطابقة بالكامل', () => { const S = seedDemo(fresh()); allOk(S); });
 
-  T('الصلاحيات', 'أمين المخزن لا يستطيع إنشاء طلب شراء', () => {
-    rejects(() => createPR(fresh(), 'u3', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1, price: 1 }] }), 'صلاحية');
+  T('الصلاحيات', 'المطّلع (قراءة فقط) لا يستطيع إنشاء طلب شراء', () => {
+    const S0 = fresh(); S0.users.push({ id: 'v1', name: 'مطّلع', role: 'viewer' });
+    rejects(() => createPR(S0, 'v1', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1, price: 1 }] }), 'صلاحية');
   });
   T('الصلاحيات', 'لا يجوز اعتماد مستند أنشأه نفس المستخدم', () => {
     const S = fresh(), d = createPR(S, 'u1', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1, price: 1 }] });
@@ -2712,7 +2778,6 @@ function runTests() {
     const c = createCL(S, 't1', { contract: sc.no, date: '2026-11-05', lines: [{ line: 0, cum: 100 }] });
     rejects(() => approve(S, 't1', c.no), 'صلاحية');
     eq(createCO(S, 't1', { category: 'أخرى', reason: 'تمديد بسبب الأمطار', date: '2026-11-05', days: 5 }).status, 'submitted');
-    rejects(() => createPR(S, 'p1', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1, price: 1 }] }), 'صلاحية');
   });
   T('الأدوار', 'المراجع المالي يراجع بعد الاعتماد فقط ولا يغير البيانات ولا ينشئ مستندات', () => {
     const S = fresh(); S.users.push({ id: 'r1', name: 'مراجع', role: 'aud' });
@@ -2764,6 +2829,32 @@ function runTests() {
     eq(c.total, 0); eq(c.warnings.length, 1, 'تنبيه بدون سعر');
     allOk(S);
   });
+  T('دورة طلب الشراء', 'رئيس القسم يوقع ← المخزن يأكد عدم التوفر ← الموافقة النهائية حسب المبلغ؛ وما حد يقفز مرحلة', () => {
+    const S = fresh();
+    S.users.push({ id: 't1', name: 'رئيس الفني', role: 'tech' }, { id: 't2', name: 'مهندس فني', role: 'tech' });
+    rejects(() => addDept(S, 'u1', { code: 'DEP-01', name: 'الفني', head: 't1' }), 'صلاحية');
+    addDept(S, 'u5', { code: 'DEP-01', name: 'الفني', head: 't1' });
+    rejects(() => createPR(S, 't2', { wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 10 }] }), 'القسم الطالب');
+    const d = createPR(S, 't2', { dept: 'DEP-01', wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 10 }] });
+    eq(d.stage, 'dept');
+    rejects(() => approve(S, 'u4', d.no), 'ما كملش');
+    rejects(() => signPR(S, 'u3', d.no), 'رئيس القسم');
+    eq(pendingFor(S, 't1').length, 1); eq(pendingFor(S, 'u4').length, 0);
+    signPR(S, 't1', d.no); eq(d.stage, 'store');
+    rejects(() => signPR(S, 't1', d.no), 'أمين المخزن');
+    signPR(S, 'u3', d.no); eq(d.stage, 'final'); eq(d.signs.length, 2);
+    approve(S, 'u4', d.no); eq(d.status, 'approved');
+    // رئيس القسم هو الطالب: يتخطى توقيعه؛ والمخزن يحتاج سبب لو الصنف موجود؛ والمبلغ الكبير للمدير المالي
+    S.stock['WH-01|MAT-STL-012'] = { qty: 5, value: 15750000 }; S.journal.push({ no: 'GL-X', ref: 'X', date: '2026-11-01', memo: 'x', lines: [{ acc: '1310', dr: 15750000 }, { acc: '3120', cr: 15750000 }] });
+    const b = createPR(S, 't1', { dept: 'DEP-01', wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-STL-012', qty: 40 }] });
+    eq(b.stage, 'store');
+    rejects(() => signPR(S, 'u3', b.no), 'موجودة في المخزن');
+    signPR(S, 'u3', b.no, { note: 'الرصيد محجوز للأساسات' });
+    rejects(() => approve(S, 'u4', b.no), 'حد موافقة');
+    approve(S, 'u5', b.no); eq(b.status, 'approved');
+    const c = createPR(S, 't2', { dept: 'DEP-01', wbs: 'PRJ-001.02', cbs: 'C-MAT', date: '2026-11-01', lines: [{ item: 'MAT-CEM-001', qty: 1 }] });
+    reject(S, 't1', c.no, 'مش ضروري توا'); eq(c.status, 'rejected');
+  });
   T('تعدد المشاريع', 'مشروع جديد بميزانية مستقلة: يُقفل وحده، ومستنداته مربوطة به، والمشروع الأول ما يتأثرش', () => {
     const S = fresh();
     rejects(() => addProject(S, 'u1', { code: 'NEW', name: 'مشروع', startDate: '2026-12-01', endDate: '2027-12-01' }), 'صلاحية');
@@ -2792,7 +2883,7 @@ function runTests() {
 
 const API = { importBatch, createOB, createHX, classifyHX, attachFile, HX_STATUS, HX_SOURCES, ROLES, PERM, LIMITS, DOC, STATUS, UNITS, MD, VErr, toM, fmt, fmtQ, rq, newState, seedDemo, today, user, can, byCode, docOf, itemName,
   createTRF, addProject, docProject, projLocked, prjOf,
-  createPR, estPrice, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
+  createPR, estPrice, signPR, prSigner, addDept, setDeptHead, stockAll, PR_STAGES, PR_PM_LIMIT, createPO, createGRN, createISS, createEXP, approve, reject, cancel, reverse, addMaster,
   consumption, budgetReport, reviewDoc, setProject, setBudgetLine, lockBudget, createCO, createRR, retentionOf, CO_CATS, createSC, createOC, createCL, createOCL, createREC, contractsSummary, lastCum, payable, createINV, createPAY, createMJ, closePeriod, trialBalance, ledger, suppliersSummary, supplierStatement, statements, nextSteps, flow, outstanding, paidOn, invoicedQty, DOC_TYPES, PAY_TERMS, stockReport, stockOf, qtyChain, trace, reconcile, pendingFor, accBalance, orderedQty, receivedQty, pendingIssueQty, runTests };
 if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.ERP = API;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
@@ -3486,7 +3577,7 @@ R.codes = () => {
   const sec = (title, list, cols) => `<h3>${title}</h3><div class="panel scroll"><table class="stack"><thead><tr>${cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>
     ${list.map(r => `<tr>${cols.map(c => `<td class="${c[2] || ''}">${c[1](r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   const base = [['الكود', r => `<code>${esc(r.code)}</code>`], ['الاسم', r => esc(r.name)], ['أُنشئ بواسطة', r => esc(r.createdBy ? uname(r.createdBy) : 'بيانات التأسيس')]];
-  return projectsPanel() + setupPanel() + importPanel() + idefPanel() + `<div class="bar-h"><div><h2>الأكواد الموحدة والميزانيات</h2><p class="lede" style="margin:0">كل كود فريد وله صيغة ثابتة. WBS (أين في المشروع) + النشاط (أي عمل) + المورد (ماذا يُستهلك)، حسب نظام رموز ERP للشركة، ومنفصلة عن أكواد الأصناف والحسابات.</p></div>
+  return projectsPanel() + deptPanel() + setupPanel() + importPanel() + idefPanel() + `<div class="bar-h"><div><h2>الأكواد الموحدة والميزانيات</h2><p class="lede" style="margin:0">كل كود فريد وله صيغة ثابتة. WBS (أين في المشروع) + النشاط (أي عمل) + المورد (ماذا يُستهلك)، حسب نظام رموز ERP للشركة، ومنفصلة عن أكواد الأصناف والحسابات.</p></div>
   ${can ? '<button class="btn p" data-new="MD">+ كود جديد</button>' : '<span class="hint">إضافة الأكواد متاحة لمدير المشروع والمدير المالي.</span>'}</div>
   ${sec('عناصر WBS — ' + esc(PC()), pWbs(), base)}
   ${sec('الأنشطة (ERP act)', S.cbs, base)}
@@ -3584,13 +3675,26 @@ function openDoc(no, errHtml) {
     ${d.lines.map((l, i) => `<tr><td>${esc(E.itemName(S, l.item))}</td><td class="n">${esc(E.fmtQ(l.qty))} ${esc(l.unit)}</td>${!['ISS', 'TRF'].includes(t) ? `<td class="n">${esc(E.fmt(l.price))}</td>` : ''}<td class="n">${t === 'ISS' && d.status === 'submitted' ? '—' : esc(E.fmt(l.value))}</td>${extra ? `<td class="n">${esc(extra[1](l, i))}</td>` : ''}</tr>`).join('')}
     <tr class="tot"><td data-l="" colspan="${!['ISS', 'TRF'].includes(t) ? 3 : 2}">الإجمالي</td><td class="n">${['ISS', 'TRF'].includes(t) && d.status === 'submitted' ? 'يُحسب عند الاعتماد' : esc(E.fmt(d.total))}</td>${extra ? '<td></td>' : ''}</tr></tbody></table></div>`;
   }
+  if (t === 'PR' && (d.dept || (d.signs || []).length)) {
+    const dep = E.byCode(S.departments || [], d.dept), rows = (d.signs || []).map(x => `<tr><td>${esc(E.PR_STAGES[x.stage])}</td><td>${esc(uname(x.by))}</td><td>${esc(ft(x.at))}</td><td>${esc(x.note || '')}</td></tr>`);
+    if (d.status === 'approved') rows.push(`<tr><td>${esc(E.PR_STAGES.final)}</td><td>${esc(uname(d.approvedBy))}</td><td>${esc(d.approvedAt ? ft(d.approvedAt) : '')}</td><td></td></tr>`);
+    else if (d.status === 'submitted') rows.push(`<tr><td>${esc(E.PR_STAGES[d.stage])}</td><td colspan="3"><span class="chip st-submitted">بانتظار التوقيع</span></td></tr>`);
+    lines += `<h3>التوقيعات${dep ? ' — القسم الطالب: ' + esc(dep.name) : ''}</h3><div class="scroll"><table class="stack"><thead><tr><th>المرحلة</th><th>الموقّع</th><th>التاريخ</th><th>ملاحظة</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  }
   const tr = E.trace(S, no);
   const trace = tr.length > 1 ? `<h3>سلسلة الترابط</h3><div class="trace panel">${tr.map(x => `<div style="padding-inline-start:${x.depth * 22}px">${x.depth ? '↳ ' : ''}${E.DOC[x.doc.type]} ${x.doc.no === no ? `<b>${esc(no)}</b>` : lnk(x.doc.no)} · ${esc(E.fmt(x.doc.total))} · ${chip(x.doc.status)}</div>`).join('')}</div>` : '';
   const jvs = S.journal.filter(j => j.ref === no);
   const jv = jvs.length ? `<h3>القيود المحاسبية المرحّلة آليًا</h3><div class="scroll"><table><thead><tr><th>القيد</th><th>الحساب</th><th class="n">مدين</th><th class="n">دائن</th></tr></thead><tbody>
     ${jvs.map(j => j.lines.map((l, i) => `<tr><td>${i ? '' : esc(j.no) + ' <small class="hint">' + esc(j.memo) + '</small>'}</td><td>${esc(l.acc)} — ${esc(L('accounts', l.acc).name)}</td><td class="n">${l.dr ? esc(E.fmt(l.dr)) : ''}</td><td class="n">${l.cr ? esc(E.fmt(l.cr)) : ''}</td></tr>`).join('')).join('')}</tbody></table></div>` : '';
-  const acts = [], u = E.user(S, me);
-  if (d.status === 'submitted' && E.can(S, me, t + '.approve')) {
+  const acts = [], u = E.user(S, me), prWait = t === 'PR' && d.status === 'submitted' && d.stage && d.stage !== 'final';
+  if (prWait) {
+    if (E.prSigner(S, d, me)) {
+      if (d.stage === 'store') acts.push(`<div style="width:100%"><h3 style="margin-top:0">تأكيد المخزن</h3><div class="scroll"><table class="stack"><thead><tr><th>الصنف</th><th class="n">المطلوب</th><th class="n">الموجود في كل المخازن</th></tr></thead><tbody>${d.lines.map(l => { const a = E.stockAll(S, l.item); return `<tr><td>${esc(E.itemName(S, l.item))}</td><td class="n">${esc(E.fmtQ(l.qty))} ${esc(l.unit)}</td><td class="n">${a > 0 ? `<b class="bad">${esc(E.fmtQ(a))}</b>` : '0'}</td></tr>`; }).join('')}</tbody></table></div>
+        <label style="display:block;margin-top:8px">ملاحظة <small class="hint">(لازمة لو فيه صنف موجود)</small><input id="signN"></label></div>`, '<button class="btn p" data-sign="1">أأكد: المواد غير متوفرة في المخزن</button>', '<button class="btn r" data-act="reject">رفض</button>');
+      else acts.push('<label style="width:100%">ملاحظة <small class="hint">(اختياري)</small><input id="signN"></label>', '<button class="btn p" data-sign="1">توقيع رئيس القسم (موافقة)</button>', '<button class="btn r" data-act="reject">رفض</button>');
+    } else acts.push(`<span class="hint">ينتظر: ${esc(E.PR_STAGES[d.stage])}${d.stage === 'dept' ? ' — ' + esc(uname((E.byCode(S.departments || [], d.dept) || {}).head)) : ''}.</span>`);
+  } else if (t === 'PR' && d.status === 'submitted' && d.stage === 'final' && u && u.role === 'pm' && d.total > E.PR_PM_LIMIT) acts.push(`<span class="hint">قيمة الطلب أكبر من ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل؛ الموافقة النهائية للمدير المالي.</span>`);
+  else if (d.status === 'submitted' && E.can(S, me, t + '.approve')) {
     if (d.createdBy === me) acts.push('<span class="hint">أنشأت هذا المستند، لذلك لا يمكنك اعتماده.</span>');
     else acts.push('<button class="btn p" data-act="approve">اعتماد</button>', '<button class="btn r" data-act="reject">رفض</button>');
   } else if (d.status === 'submitted') acts.push(`<span class="hint">ينتظر اعتماد: ${E.PERM[t + '.approve'].map(r => E.ROLES[r]).join(' أو ')}.</span>`);
@@ -3715,7 +3819,7 @@ const FORMS = {
     <label>المورد / المستفيد<input name="supplier"></label><label>المبلغ (د.ل)<input name="amount" inputmode="decimal"></label>
     <label>المصدر<select name="source">${E.HX_SOURCES.map(s => `<option>${s}</option>`).join('')}</select></label><label>طريقة الدفع<select name="pay"><option value="cash">نقدًا</option><option value="bank">حوالة مصرفية</option></select></label>
     <label style="grid-column:span 2">اسم ملف المستند (للرفع بالجملة)<input name="file" dir="ltr"></label>${hxCodeFields()}</div>`,
-  PR: () => `<p class="hint" style="margin-top:0">اختار الصنف أولاً، ويتعبى WBS والنشاط تلقائيًا حسبه.</p><div class="f">${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}${dateIn()}<label>ملاحظات<input name="note"></label></div><p class="hint" id="idefH"></p><p class="hint" id="avl"></p>
+  PR: () => `<p class="hint" style="margin-top:0">اختار الصنف أولاً، ويتعبى WBS والنشاط تلقائيًا حسبه.</p><div class="f">${S.prFlow ? `<label>القسم الطالب<select name="dept">${(S.departments || []).filter(d => d.status !== 'inactive').map(d => `<option value="${esc(d.code)}"${d.head === me ? ' selected' : ''}>${esc(d.name)} — رئيسه: ${esc(uname(d.head))}</option>`).join('')}</select></label>` : ''}${wbsSel('PRJ-001.02')}${cbsSel('C-MAT')}${dateIn()}<label>ملاحظات<input name="note"></label></div><p class="hint" id="idefH"></p><p class="hint" id="avl"></p>
     <div id="lines">${itemLine('PR')}</div><p><button type="button" class="btn s" data-addline="PR">+ إضافة صنف</button> <span class="hint" id="ltot"></span></p>`,
   PO: () => { const prs = S.docs.PR.filter(inP).filter(p => p.status === 'approved' && p.lines.some((l, i) => E.orderedQty(S, p.no, i) < l.qty));
     if (!prs.length) return '<p class="hint">لا توجد طلبات شراء معتمدة بكميات متبقية.</p>';
@@ -3886,6 +3990,20 @@ function projectsPanel() {
   <p><button class="btn p" type="submit">إنشاء المشروع</button></p></form></details>` : ''}</div>`;
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-cp]'); if (b) setCP(b.dataset.cp); });
+function deptPanel() {
+  const can = E.can(S, me, 'MD.create'), deps = S.departments || [];
+  const uOpts = v => S.users.map(u => `<option value="${esc(u.id)}"${u.id === v ? ' selected' : ''}>${esc(u.name)} — ${esc(E.ROLES[u.role] || u.role)}</option>`).join('');
+  if (!can && !deps.length) return '';
+  return `<div class="panel" style="margin-bottom:18px"><h3 style="margin-top:0">الأقسام ودورة توقيع طلب الشراء (${deps.length})</h3>
+  <p class="hint" style="margin-top:0">كل طلب شراء يمشي: <b>رئيس القسم الطالب</b> يوقع ← <b>أمين المخزن</b> يأكد إن المادة مش موجودة ← <b>الموافقة النهائية</b>: مدير المشروع لين ${esc(E.fmt(E.PR_PM_LIMIT))} د.ل، والأكثر للمدير المالي.${deps.length ? '' : ' الدورة تبدأ تلقائيًا من أول قسم تضيفه.'}</p>
+  ${deps.length ? `<div class="scroll"><table class="stack"><thead><tr><th>الكود</th><th>القسم</th><th>رئيس القسم</th></tr></thead><tbody>${deps.map(d => `<tr><td><code>${esc(d.code)}</code></td><td>${esc(d.name)}</td><td>${can ? `<select data-dhead="${esc(d.code)}">${uOpts(d.head)}</select>` : esc(uname(d.head))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  <div id="depE"></div>
+  ${can ? `<details style="margin-top:10px"${deps.length ? '' : ' open'}><summary style="cursor:pointer;min-height:32px;font-weight:600">+ إضافة قسم</summary>
+  <form id="depF" novalidate><div class="f" style="margin-top:10px"><label>كود القسم<input name="code" dir="ltr" placeholder="DEP-${String(deps.length + 1).padStart(2, '0')}" value="DEP-${String(deps.length + 1).padStart(2, '0')}"></label><label>اسم القسم<input name="name" placeholder="مثل: القسم الفني"></label><label>رئيس القسم<select name="head"><option value="">— اختر —</option>${uOpts('')}</select></label></div>
+  <p><button class="btn p" type="submit">إضافة القسم</button></p></form></details>` : ''}</div>`;
+}
+document.addEventListener('change', async e => { const t = e.target; if (!t.dataset || !t.dataset.dhead) return;
+  try { await exec('setDeptHead', [t.dataset.dhead, t.value]); save(); render(); toast('تم تغيير رئيس القسم'); } catch (er) { const el = $('#depE'); if (el) el.innerHTML = errBox(er); } });
 document.addEventListener('change', e => { if (e.target.id === 'prjSel') setCP(e.target.value); });
 // ===== مرحلة الإعداد: المشروع والميزانية الأولية =====
 function setupPanel() {
@@ -3905,9 +4023,10 @@ async function setupAct(t, f) {
     if (f && f.id === 'prjF') { const el = f.elements; await exec('setProject', [{ project: PC(), name: el.pname.value, startDate: el.psd ? el.psd.value : undefined, endDate: el.ped ? el.ped.value : undefined }]); toast('تم حفظ بيانات المشروع'); }
     if (f && f.id === 'budF') { const el = f.elements; await exec('setBudgetLine', [{ project: PC(), wbs: el.wbs.value, cbs: el.cbs.value, amount: el.amount.value.trim() }]); toast('تم حفظ بند الميزانية'); }
     if (t && t.dataset.setup === 'lock') { await exec('lockBudget', [PC()]); toast('تم اعتماد الميزانية الأولية — يمكن بدء العمليات'); }
+    if (f && f.id === 'depF') { const el = f.elements; await exec('addDept', [{ code: el.code.value, name: el.name.value, head: el.head.value }]); save(); render(); toast('تمت إضافة القسم'); return; }
     if (f && f.id === 'newPrjF') { const el = f.elements; const p = await exec('addProject', [{ code: el.code.value, name: el.name.value, startDate: el.sd.value, endDate: el.ed.value }]); save(); setCP(p.code || el.code.value.trim().toUpperCase()); toast('تم إنشاء المشروع. الخطوة الجاية: عناصر WBS وبنود الميزانية.'); return; }
     save(); render();
-  } catch (e) { const el = $('#setupE') || $('#newPrjE'); if (el) { el.innerHTML = errBox(e); el.scrollIntoView({ block: 'center' }); } }
+  } catch (e) { const el = (f && f.id === 'depF' && $('#depE')) || $('#setupE') || $('#newPrjE'); if (el) { el.innerHTML = errBox(e); el.scrollIntoView({ block: 'center' }); } }
 }
 
 // ===== النسخة الحقيقية: الدخول والسيرفر =====
@@ -4214,7 +4333,7 @@ document.addEventListener('click', e => {
       else { const C = JSON.parse(JSON.stringify(S)); E.importBatch(C, me, impData); S = C; }
       impData = null; save(); render(); toast('تم الاستيراد بنجاح');
     } catch (err) { p.innerHTML = errBox(err); } })(); return; }
-  const t = e.target.closest('[data-review],#logout,#logout2,#lang2,#pwGo,#restoreGo,#resetSysGo,[data-adm],[data-setup],[data-next],[data-tab],[data-led],[data-sup],#closeGo,[data-open],[data-new],[data-close],[data-act],[data-addline],[data-rmline],[data-copy],#runT,#reset,#rsGo,#resetGo');
+  const t = e.target.closest('[data-review],[data-sign],#logout,#logout2,#lang2,#pwGo,#restoreGo,#resetSysGo,[data-adm],[data-setup],[data-next],[data-tab],[data-led],[data-sup],#closeGo,[data-open],[data-new],[data-close],[data-act],[data-addline],[data-rmline],[data-copy],#runT,#reset,#rsGo,#resetGo');
   if (!t) { if (e.target === $('#ov')) closeOv(); return; }
   if (t.id === 'logout' || t.id === 'logout2') return logout();
   if (t.id === 'lang2') return $('#lang').click();
@@ -4237,6 +4356,8 @@ document.addEventListener('click', e => {
   if (t.dataset.addline === 'CONEW') { $('#newl').insertAdjacentHTML('beforeend', coNewLine()); return lineTotal(); }
   if (t.dataset.addline) { $('#lines').insertAdjacentHTML('beforeend', t.dataset.addline === 'MJ' ? mjLine() : t.dataset.addline === 'CTR' ? ctrLine() : t.dataset.addline === 'OB' ? obLine() : itemLine(t.dataset.addline)); return lineTotal(); }
   if (t.hasAttribute('data-rmline')) { t.closest('.ln').remove(); return lineTotal(); }
+  if (t.dataset.sign) { const no = t.closest('[data-doc]').dataset.doc, note = ($('#signN') || {}).value || '';
+    exec('signPR', [no, { note }]).then(() => { save(); render(); openDoc(no); toast('تم التوقيع'); }).catch(er => openDoc(no, errBox(er))); return; }
   if (t.dataset.act) {
     const no = t.closest('[data-doc]').dataset.doc;
     if (t.dataset.act === 'approve') return runAct(no, 'approve');
@@ -4302,7 +4423,7 @@ document.addEventListener('submit', e => {
     if (!it) { $('#idefE').innerHTML = '<span class="errs">اختار صنف من القائمة.</span>'; return; }
     const n = Object.assign({}, IDEF); n[it.code] = { wbs: el.wbs.value, cbs: el.cbs.value, by: uname(me), at: new Date().toISOString() };
     saveIdef(n).then(() => { toast('تم حفظ البند الافتراضي للصنف ' + it.code); render(); const d = document.querySelector('#idefF'); if (d) d.closest('details').open = true; }).catch(x => { $('#idefE').innerHTML = '<span class="errs">' + esc('تعذر الحفظ: ' + x.message) + '</span>'; }); return; }
-  if (f.id === 'prjF' || f.id === 'newPrjF') return setupAct(null, f);
+  if (f.id === 'prjF' || f.id === 'newPrjF' || f.id === 'depF') return setupAct(null, f);
   if (f.id === 'budF') return setupAct(null, f);
   submitForm();
 });
